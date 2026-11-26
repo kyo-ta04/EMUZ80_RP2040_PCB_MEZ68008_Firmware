@@ -3,7 +3,7 @@
 このフォルダは MS-BASIC 68K Phase 1 のソース一式の凍結
 スナップショットです。出自：msbasic-68k リポジトリの
 `phase1/`（2026-11-26 時点、新バナー版）をそのままコピー
-したもので、マスターは msbasic-68k リポジトリ側に
+したもので、正本（マスター）は msbasic-68k リポジトリ側に
 あります。汎用的な Phase 1 の変更はマスター側からこちらへ
 一方向に流れます（このフォルダ側の編集は MEZ 固有のもの
 だけに留める約束）。
@@ -33,8 +33,8 @@ python3 build.py ext-mez08   # 本命（拡張版、ファーム同梱）
 python3 build.py mez08       # 忠実版
 ```
 
-生成物 `msbasic68k-mez08-ext.bin`（14,327 バイト、
-BSD sum 45342）がファームウェアの `msbasic68k.c` の中身です。
+生成物 `msbasic68k-mez08-ext.bin`（14,344 バイト、
+BSD sum 40766）がファームウェアの `msbasic68k.c` の中身です。
 
 ## 配置（MEZ08 構成）
 

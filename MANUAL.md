@@ -27,6 +27,7 @@ MS-BASIC 68K を選ぶとこう出ます：
 ### MS-BASIC 68K ###
 COPYRIGHT 1977 BY MICROSOFT CO.
 PORTED FROM 6502 TO MC68000
+MEZ08-EXT REV.1
  38656 BYTES FREE
 READY.
 ```
@@ -100,7 +101,7 @@ MEZ68008 実機で**約254秒**（CPU クロック約10.3 MHz 時）で
 長めに出ます。
 
 ---
-素性：MS-BASIC 68K Phase 1 拡張版（イメージ 14,327 バイト、
-BSD sum 45342）。ソース一式は同リポジトリの `msbasic68k/`
+素性：MS-BASIC 68K Phase 1 拡張版（イメージ 14,344 バイト、
+BSD sum 40766）。ソース一式は同リポジトリの `msbasic68k/`
 フォルダにあります。詳しい仕様は同フォルダの `SPEC.md` を
 参照してください。

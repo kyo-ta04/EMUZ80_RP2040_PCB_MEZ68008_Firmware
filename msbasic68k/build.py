@@ -275,8 +275,10 @@ def _order(config: str, entry: str, ext: bool,
     pairs resolve by flavour, 70-ext1.asm is EXT-only, and the
     banner part (65-banner-o = the original one-line banner,
     65-banner-c = the M8 COPYRIGHT variant, 65-banner-m = the
-    MS-BASIC 68K banner for the MEZ builds) resolves by the
-    banner selector."""
+    MS-BASIC 68K banner for the MEZ EXT build with its
+    "MEZ08-EXT REV.1" identity line, 65-banner-n = the same
+    banner for the faithful MEZ build with a "MEZ08 REV.1"
+    identity line) resolves by the banner selector."""
     sfx = "x" if ext else "f"
     parts = ["00-header.asm", f"10-config-{config}.asm",
              "20-equates.asm", f"30-entry-{entry}.asm",
@@ -303,7 +305,7 @@ PART_ORDER = {
     "hw": _order("hw", "hw", False),
     "ext-sim": _order("sim", "sim", True),
     "ext-hw": _order("hw-x", "hw", True),
-    "mez08": _order("mez08", "sim", False, "m"),
+    "mez08": _order("mez08", "sim", False, "n"),
     "ext-mez08": _order("mez08", "sim", True, "m"),
     "sim-c": _order("sim", "sim", False, "c"),
     "hw-c": _order("hw", "hw", False, "c"),

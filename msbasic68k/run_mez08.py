@@ -42,8 +42,8 @@ EXTMEZ_BIN = HERE / "msbasic68k-mez08-ext.bin"
 EXTMEZ_LST = HERE / "msbasic68k-mez08-ext.lst"
 EXTSIM_BIN = HERE / "msbasic68k-ext.bin"
 
-PINS = {"msbasic68k-mez08.bin": (13359, 65054),
-        "msbasic68k-mez08-ext.bin": (14327, 45342)}
+PINS = {"msbasic68k-mez08.bin": (13372, 26914),
+        "msbasic68k-mez08-ext.bin": (14344, 40766)}
 BYTES_FREE = 38656
 
 BAS = ROOT / "research" / "mez6502" / "ASCIIART.BAS"
@@ -124,7 +124,9 @@ def main() -> int:
               tail[-1] if tail else "(no output)")
 
     # ---- 3. banner on both mez08 images ----
-    for image, tag in ((MEZ_BIN, "mez08"), (EXTMEZ_BIN, "ext-mez08")):
+    for image, tag, rev in ((MEZ_BIN, "mez08", "MEZ08 REV.1"),
+                            (EXTMEZ_BIN, "ext-mez08",
+                             "MEZ08-EXT REV.1")):
         entries = [("C", x1.ENDMARK, "", None)]
         tx = x1.run_session(EMU_MEZ, image, entries,
                             HERE / f"{tag}-banner.script",
@@ -133,12 +135,14 @@ def main() -> int:
         i_b = tx.find("### MS-BASIC 68K ###")
         i_c = tx.find("COPYRIGHT 1977 BY MICROSOFT CO.")
         i_p = tx.find("PORTED FROM 6502 TO MC68000")
+        i_v = tx.find(rev)
         i_f = tx.find(f"{BYTES_FREE} BYTES FREE")
         i_r = tx.find("READY.")
-        check(f"{tag}: 3-line banner + {BYTES_FREE} BYTES FREE "
-              f"+ READY, in order", 0 <= i_b < i_c < i_p < i_f < i_r,
-              f"banner@{i_b} copy@{i_c} port@{i_p} free@{i_f} "
-              f"ready@{i_r}")
+        check(f"{tag}: banner + {rev} + {BYTES_FREE} BYTES FREE "
+              f"+ READY, in order",
+              0 <= i_b < i_c < i_p < i_v < i_f < i_r,
+              f"banner@{i_b} copy@{i_c} port@{i_p} rev@{i_v} "
+              f"free@{i_f} ready@{i_r}")
 
     # ---- 4. EXT1 spec session against ext-mez08 ----
     entries = x1.SESSION + [("C", x1.ENDMARK, "", None)]
