@@ -160,12 +160,14 @@ READY.
 ## 9. ビルドと検証
 
 - ビルド：`python3 build.py ext-mez08`（本命）/
-  `python3 build.py mez08`（忠実版）。現行サイズ（2026-11-25）：
-  忠実版 13,359 バイト（BSD sum 65054）、
-  拡張版 14,327 バイト（BSD sum 45342）。
-  バナーはこの構成専用の3行版（`parts/65-banner-m.asm`：
-  `### MS-BASIC 68K ###` ＋ COPYRIGHT 行＋PORTED 行）で、
-  本家の忠実版バナーとは別にしてある。
+  `python3 build.py mez08`（忠実版）。現行サイズ（2026-11-26、REV.1）：
+  忠実版 13,372 バイト（BSD sum 26914）、
+  拡張版 14,344 バイト（BSD sum 40766）。
+  バナーはこの構成専用の3行版＋判別行（拡張版は
+  `parts/65-banner-m.asm`：`### MS-BASIC 68K ###` ＋ COPYRIGHT 行
+  ＋PORTED 行＋判別行 `MEZ08-EXT REV.1`、忠実版は
+  `parts/65-banner-n.asm`：同じ3行＋判別行 `MEZ08 REV.1`）で、
+本家の忠実版バナーとは別にしてある。
   本家 sim より小さいのは、$8000 未満の絶対番地が Abs.W で
   組まれるため（ZP 参照が多い分だけ縮む）。
 - 検証スイート：`run_mez08.py`（128/128）。中身は
