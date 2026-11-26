@@ -13,7 +13,8 @@
 - RP2040 が 64KB RAM と MC6850 互換 ACIA (0xE000/0xE001) をエミュレート
 - RP2040 デュアルコア + 直接 SIO アクセスによる高速バスエミュレーション
 - USB CDC (stdio_usb) 経由でシリアルをブリッジ
-- EhBASIC (Enhanced 68k BASIC v3.54) を標準搭載
+- EhBASIC (Enhanced 68k BASIC v3.54) と MS-BASIC 68K のデュアルブート（起動時にキーで選択）
+- MS-BASIC 68K は Microsoft の 6502 版 BASIC 公式ソース (MIT) の MC68000 移植（詳細は [MANUAL.md](MANUAL.md)）
 - システムクロック 過電圧オーバークロック対応（デフォルト 288MHz）
 - PWM による CPU クロック出力（デフォルト 10MHz）
 
@@ -67,8 +68,10 @@ ninja   # または make
 
 1. ファームウェアを書き込む
 2. USB シリアルでターミナル接続（例: Tera Term, PuTTY, minicom）
-3. 任意のキーを押してブート
-4. EhBASIC が起動します
+3. 起動時に選択メニューが出るので、キーを押して BASIC を選ぶ
+   - `1` またはその他のキー: EhBASIC
+   - `2`: MS-BASIC 68K
+4. 選んだ BASIC が起動します
 
 **終了方法**: `Ctrl + \` (0x1C) を送信
 
@@ -85,13 +88,17 @@ float desired_freq = 10000000.0f;    // CLK周波数
 
 ## 実行例
 
-![実行例](./img/img4.png)
+![実行例1](./img/img5.png)
+![実行例2](./img/img4.png)
 
 ## ファイル構成
 
 - `EMUZ80_RP2040_PCB_MEZ68008_Firmware.c` - メイン（C言語版 / 推奨）
 - `EMUZ80_RP2040_PCB_MEZ68008_Firmware.py` - MicroPython 参考実装
 - `ehbasic.c` / `ehbasic.h` - EhBASIC イメージ
+- `msbasic68k.c` / `msbasic68k.h` - MS-BASIC 68K イメージ
+- `MANUAL.md` - MS-BASIC 68K 簡易説明書
+- `msbasic68k/` - MS-BASIC 68K のソース一式（凍結スナップショット、ビルド方法は同フォルダの README）
 - `CMakeLists.txt` - Pico SDK 用ビルド設定
 
 ## 謝辞
@@ -100,6 +107,7 @@ float desired_freq = 10000000.0f;    // CLK周波数
 - **@tendai22plus さん** — EMUZ80_RP2040_PCB の作者
 - **@S_Okue さん** — MEZ68008 の作者
 - **Lee Davison 氏** — EhBASIC (Enhanced BASIC) の作者
+- **Microsoft** — 6502 版 BASIC ソースの公開 (MIT License)
 - Raspberry Pi Foundation / Pico SDK チーム
 - EMUZ80 シリーズおよび 68000 関連の先駆的なプロジェクトに貢献された方々
 

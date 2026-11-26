@@ -37,6 +37,7 @@ pico_sdk_init()
 
 add_executable(EMUZ80_RP2040_PCB_MEZ68008_Firmware EMUZ80_RP2040_PCB_MEZ68008_Firmware.c
         ehbasic.c
+        msbasic68k.c
         )
 
 pico_set_program_name(EMUZ80_RP2040_PCB_MEZ68008_Firmware "EMUZ80_RP2040_PCB_MEZ68008_Firmware")

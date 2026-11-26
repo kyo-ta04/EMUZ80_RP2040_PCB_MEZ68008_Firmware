@@ -59,6 +59,7 @@ static uint8_t __attribute__((aligned(65536))) __not_in_flash("bus_memory")  mem
 static volatile bool    __attribute__((section(".scratch_x"))) emu_flg = false;  
 
 #include "ehbasic.h"  // EhBASIC program image
+#include "msbasic68k.h"  // MS-BASIC 68K program image
 // #include "ehbasic030.h"  // EhBASIC program image
 
 static void load_to_memory(uint8_t *mem, const uint8_t *data, size_t len, uint16_t offset) {
@@ -252,7 +253,7 @@ int main() {
     stdio_init_all();
     sleep_ms(2000);
 
-    printf("EMUZ80_RP2040 MEZ68008 - 0.01\n");
+    printf("EMUZ80_RP2040 MEZ68008 - 0.02\n");
     if (clock_ok) {
         printf("sysclk %0.3fMHz\n", target_khz / 1000.0f);
     } else {
@@ -298,10 +299,14 @@ int main() {
     printf("RESET-ON\n");
 
   
-    printf("hit-any-key\n");
-    while (getchar_timeout_us(0) == PICO_ERROR_TIMEOUT) {
+    // デュアルブート選択: '2' で MS-BASIC 68K、それ以外のキーで EhBASIC
+    printf("Select BASIC: [1] EhBASIC  [2] MS-BASIC 68K\n");
+    printf("hit key 1 or 2 (other key = EhBASIC)\n");
+    int sel;
+    while ((sel = getchar_timeout_us(0)) == PICO_ERROR_TIMEOUT) {
         tight_loop_contents();  // yield a bit
     }
+    const bool use_msbasic = (sel == '2');
     // Start CLK via PWM on GP29 (自動計算で周波数設定)
     printf("CLK-ON\n");
     gpio_set_function(CLK_PIN, GPIO_FUNC_PWM);
@@ -314,13 +319,18 @@ int main() {
    pwm_set_frequency(slice_num, chan, desired_freq);
     sleep_ms(200);
 
-    printf("ROMエミュレータ起動 - core1\n");
+    printf("ROM/RAM/IO emulator startup - core1\n");
     multicore_launch_core1(busemu);
     emu_flg = true;
 
-    // Load program into simulated memory EhBASIC
-    load_to_memory(memory, EhBASIC, ehbasic_size, 0x0000);
-    printf("EhBASIC loaded to memory (size=%d bytes)\n", ehbasic_size);
+    // Load the selected program into simulated memory
+    if (use_msbasic) {
+        load_to_memory(memory, MSBASIC68K, msbasic68k_size, 0x0000);
+        printf("MS-BASIC 68K loaded to memory (size=%d bytes)\n", msbasic68k_size);
+    } else {
+        load_to_memory(memory, EhBASIC, ehbasic_size, 0x0000);
+        printf("EhBASIC loaded to memory (size=%d bytes)\n", ehbasic_size);
+    }
     // Wait for any keypress to proceed
 
     printf("RESET-OFF\n");
