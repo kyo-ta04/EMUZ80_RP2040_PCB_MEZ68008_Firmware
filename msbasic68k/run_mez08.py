@@ -123,6 +123,17 @@ def main() -> int:
               bool(tail) and tail[-1].startswith("0 bad"),
               tail[-1] if tail else "(no output)")
 
+    # ---- 2b. odd-address parity checker on both mez08 listings ----
+    # (sim cannot see odd-PC faults; this is the only gate that can)
+    for tag, lst in (("mez08", MEZ_LST), ("ext-mez08", EXTMEZ_LST)):
+        r = subprocess.run([sys.executable, str(HERE / "check_parity.py"),
+                            str(lst)],
+                           capture_output=True, text=True)
+        tail = (r.stdout + r.stderr).strip().splitlines()
+        check(f"parity checker check_parity.py on {tag}",
+              bool(tail) and tail[-1].startswith("0 bad"),
+              tail[-1] if tail else "(no output)")
+
     # ---- 3. banner on both mez08 images ----
     for image, tag, rev in ((MEZ_BIN, "mez08", "MEZ08 REV.1"),
                             (EXTMEZ_BIN, "ext-mez08",

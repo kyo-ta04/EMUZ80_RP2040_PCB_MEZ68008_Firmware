@@ -253,7 +253,7 @@ int main() {
     stdio_init_all();
     sleep_ms(2000);
 
-    printf("EMUZ80_RP2040 MEZ68008 - 0.02\n");
+    printf("EMUZ80_RP2040 MEZ68008 - 0.03\n");
     if (clock_ok) {
         printf("sysclk %0.3fMHz\n", target_khz / 1000.0f);
     } else {
@@ -319,7 +319,7 @@ int main() {
    pwm_set_frequency(slice_num, chan, desired_freq);
     sleep_ms(200);
 
-    printf("ROM/RAM/IO emulator startup - core1\n");
+    printf("ROMエミュレータ起動 - core1\n");
     multicore_launch_core1(busemu);
     emu_flg = true;
 

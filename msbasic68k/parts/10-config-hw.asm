@@ -12,6 +12,10 @@
 ;   $040000   stack top (initial SSP)
 
 ZPBASE  EQU     $034000         ; virtual zero page base
+ADDRBASE EQU    ZPBASE          ; BASIC-visible address base:
+                                ; ZPBASE = the logical family (the
+                                ; PEEK/POKE/USR window is ZP-relative);
+                                ; 0 = the physical family (mez08p)
 TXTTABV EQU     $035000         ; initial TXTTAB value
 MEMSIZV EQU     $03F000         ; initial MEMSIZ value
 STACKTOP EQU    $040000         ; initial SSP

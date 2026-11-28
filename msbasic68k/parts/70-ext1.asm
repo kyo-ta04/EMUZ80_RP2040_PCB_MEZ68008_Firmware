@@ -12,8 +12,10 @@
 ;   ELSE                   ELSESCAN (in the IF part) + FT_ELSE
 ;
 ; USRVEC -- the USR dispatch vector: a WORD at ZPBASE+$334,
-; holding the LOGICAL address of the user routine (physical =
-; ZPBASE + logical, the PEEK/POKE mapping).  The slot sits just
+; holding the address of the user routine in the build's
+; address family (the PEEK/POKE mapping: ZPBASE-relative
+; in the logical family, the physical address itself in
+; the physical family).  The slot sits just
 ; past ZPSIZE, so INIT's clear loop never touches it; the EXT
 ; INIT part clears it explicitly at cold start, and NEW leaves
 ; it alone (a set vector survives, like the original's RAM
@@ -195,11 +197,15 @@ FE_LEEK LEA     LEEKFN(PC),A2
 USRFN   MOVEQ   #0,D0
         MOVE.B  USRVEC,D0       ; vector high byte
         LSL.W   #8,D0
-        MOVE.B  USRVEC+1,D0     ; vector low byte (logical addr)
+        MOVE.B  USRVEC+1,D0     ; vector low byte (the entry
+                                ; address, in the build's
+                                ; address family -- see ADDRBASE)
         TST.W   D0
         BEQ     FCERR           ; unset: ?FC ERROR
-        MOVEA.L #ZPBASE,A1
-        ADDA.L  D0,A1           ; logical -> physical entry point
+        MOVEA.L #ADDRBASE,A1
+        ADDA.L  D0,A1           ; family base + entry address
+                                ; (base 0 = physical family:
+                                ; the vector IS the entry point)
         LEA     FAC,A0          ; A0 -> FAC (argument / result)
         JSR     (A1)
         RTS

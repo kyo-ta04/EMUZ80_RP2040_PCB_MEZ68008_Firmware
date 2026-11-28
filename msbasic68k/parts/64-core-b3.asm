@@ -1730,13 +1730,22 @@ RND_1   MOVE.B  FAC+1,D0        ; reverse the mantissa bytes
 ; the original.
 ; PEEK -- GETADR the argument, float the byte.
 ; GETADR -- the original's address conversion: a negative
-; value or an exponent >= 145 is ?IQ ERROR; the integer's
-; low 16 bits are the LOGICAL address.  Logical addresses
-; name this port's virtual 64KB page: physical = ZPBASE +
-; logical, so logical 0 is the virtual zero page (PEEK of
-; the interpreter's own pointers works in logical terms),
-; and the page's free RAM serves POKE/PEEK round trips.
-; The ACIA is NOT reachable through this mapping in Phase 1.
+; value or an exponent >= 145 is ?IQ ERROR (in this FP
+; format's [0.5,1) normalization, exponent 145 is a value
+; of 65536 or more, so the accepted range is exactly
+; 0..65535); the integer's low 16 bits are the address in
+; the build's address family.  The family is the config
+; part's ADDRBASE: with ADDRBASE = ZPBASE the address is
+; LOGICAL -- it names this port's virtual 64KB page,
+; physical = ZPBASE + logical, so logical 0 is the
+; virtual zero page (PEEK of the interpreter's own
+; pointers works in logical terms), and the page's free
+; RAM serves POKE/PEEK round trips; the ACIA is NOT
+; reachable through this mapping.  With ADDRBASE = 0
+; (the mez08p variants) the address is the PHYSICAL
+; address itself: the whole 64 KB, the ACIA page
+; included, is reachable exactly as a memory dump
+; shows it.
 ;---------------------------------------------------------------------
 POSFN   MOVEQ   #0,D0
         MOVE.B  POSX,D0
@@ -1747,15 +1756,18 @@ PEEKFN  BSR     GETADR
         BRA     GIVAYF
 GETADR  TST.B   FACSIGN
         BMI     IQERR           ; negative address: FCERR
-        CMPI.B  #$91,FAC        ; exponent 145: value >= 131072
+        CMPI.B  #$91,FAC        ; exponent 145: value >= 65536
         BCC     IQERR
         BSR     QINT            ; integer into FAC+1..FAC+4
         MOVEQ   #0,D0
         MOVE.B  FAC+3,D0        ; low 16 bits, as the original
         LSL.W   #8,D0           ; takes FACMO/FACLO
         MOVE.B  FAC+4,D0
-        MOVEA.L #ZPBASE,A0
-        ADDA.L  D0,A0           ; logical -> physical
+        MOVEA.L #ADDRBASE,A0
+        ADDA.L  D0,A0           ; family base + address (the
+                                ; base is 0 in the physical
+                                ; family: the address IS the
+                                ; physical address)
         RTS
 
 ;---------------------------------------------------------------------
