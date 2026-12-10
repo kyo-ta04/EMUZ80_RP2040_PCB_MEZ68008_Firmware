@@ -118,6 +118,26 @@ static inline bool slot_is_cat(void) {
     return slot_sel >= SLOT_A_COUNT;
 }
 
+/* Reset the device session state (selection, cursors, name
+ * channel) for a new BASIC run, preserving A: slot contents
+ * and the B: catalog tables.  Used by the halt-menu R soft
+ * return: the next run starts from a clean device state while
+ * A: files survive the trip back to the boot menu. */
+static void slotdev_session_reset(void) {
+    slot_sel = 0;
+    slot_error = false;
+    for (uint32_t s = 0; s < SLOT_TOTAL; s++) {
+        slot_rp[s] = 0;
+    }
+    name_buf[0] = '\0';
+    name_len = 0;
+    name_rp = 0;
+    name_stat = 0;
+    name_sum = 0;
+    name_direct = false;
+    name_from_slot = false;
+}
+
 /* Copy catalog metadata into the SRAM tables.  Called once from
  * core0 before busemu starts; the bus path never walks the
  * catalog table itself. */

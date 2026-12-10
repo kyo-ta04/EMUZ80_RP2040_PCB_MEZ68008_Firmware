@@ -170,6 +170,23 @@ int main(void) {
     read_name(nm);
     CHECK(strcmp(nm, "LOOP.BAS") == 0, "commit_a name");
 
+    /* --- session reset (halt-menu R soft return) --- */
+    sel(2); cmd(1);
+    (void)slotdev_read(0); (void)slotdev_read(0);  /* RP = 2 */
+    sel(99);                                        /* error state */
+    CHECK((sta() & 0x08) != 0, "pre-reset error set");
+    slotdev_session_reset();
+    CHECK((sta() & 0x08) == 0, "session reset clears error");
+    sel(2);  /* no CMD1: RP must already be 0 */
+    n = read_all(buf, sizeof buf);
+    CHECK(n == 12 && memcmp(buf, "20 GOTO 20\r\n", 12) == 0,
+          "session reset rewinds RP, A: content preserved");
+    read_name(nm);
+    CHECK(strcmp(nm, "LOOP.BAS") == 0, "session reset preserves A: name");
+    sel(4);
+    len = slotdev_read(4) | (slotdev_read(5) << 8) | (slotdev_read(6) << 16);
+    CHECK(len == 314, "session reset preserves B: catalog");
+
     printf(fails ? "RESULT: %d FAIL\n" : "RESULT: ALL PASS\n", fails);
     return fails ? 1 : 0;
 }

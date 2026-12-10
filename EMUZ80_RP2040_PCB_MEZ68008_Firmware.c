@@ -27,7 +27,6 @@
 #include "hardware/structs/sio.h"
 #include "pico/platform.h" 
 #include "hardware/vreg.h"
-#include "hardware/watchdog.h"
 #include "pico/multicore.h"
 #include "tusb.h" // TinyUSB
 
@@ -492,16 +491,14 @@ static void halt_menu(void) {
             print_a_slots();
             print_catalog();
         } else if (k == 'r' || k == 'R') {
-            printf("Rebooting..\n");
-            stdio_flush();
-            sleep_ms(100);
-            /* watchdog_reboot, not raw AIRCR SYSRESETREQ: the
-             * raw write left the board silent on hardware
-             * (2026-12-11 smoke).  Note USB CDC re-enumerates
-             * across the reset, so the host terminal must
-             * reopen the COM port to see the boot menu. */
-            watchdog_reboot(0, 0, 0);
-            while (true) tight_loop_contents();
+            /* Soft return to the boot menu, not a chip reset:
+             * a watchdog/AIRCR reboot re-enumerates USB CDC, so
+             * the host terminal loses the COM port and the
+             * board looks dead (2026-12-11 smoke).  Returning
+             * to main's session loop keeps USB alive and
+             * preserves A: slot contents. */
+            printf("Returning to boot menu..\n");
+            return;
         }
     }
 }
@@ -572,72 +569,93 @@ int main() {
     printf("RESET-ON\n");
 
 
-    // スロット装置初期化 + カタログ印字 (スモーク照合用)
+    // スロット装置初期化 (B: カタログ表を SRAM へ)
     slotdev_init();
-    print_catalog();
-    print_a_slots();
 
-    // デュアルブート選択: '1' EhBASIC / '2' MS-BASIC 68K 64K。
-    // 'T' で A: スロットへの転送、'L' でスロット一覧。
-    // (0.03 の「その他のキー = EhBASIC」は廃止し、不明キーは無視)
-    bool use_msbasic = false;
-    bool chosen = false;
-    while (!chosen) {
-        printf("Select BASIC: [1] EhBASIC  [2] MS-BASIC 68K 64K  "
-               "[T] transfer to A:  [L] list slots\n");
-        int sel = wait_key();
-        if (sel == '1') {
-            use_msbasic = false;
-            chosen = true;
-        } else if (sel == '2') {
-            use_msbasic = true;
-            chosen = true;
-        } else if (sel == 't' || sel == 'T') {
-            transfer_menu();
-        } else if (sel == 'l' || sel == 'L') {
-            print_a_slots();
-            print_catalog();
+    // Session loop: boot menu -> run -> halt menu -> (R) back
+    // to the boot menu without a chip reset, so USB CDC stays
+    // enumerated and A: slot contents survive.  The 68008 is
+    // held in RESET with its clock stopped while the menu and
+    // the halt menu run, exactly as at cold boot.
+    bool first_session = true;
+    while (true) {
+        // Hold the 68008 in RESET (open-drain style)
+        gpio_put(RESET_PIN, 0);
+        gpio_set_dir(RESET_PIN, GPIO_OUT);
+        slotdev_session_reset();
+        print_catalog();
+        print_a_slots();
+
+        // デュアルブート選択: '1' EhBASIC / '2' MS-BASIC 68K 64K。
+        // 'T' で A: スロットへの転送、'L' でスロット一覧。
+        // (0.03 の「その他のキー = EhBASIC」は廃止し、不明キーは無視)
+        bool use_msbasic = false;
+        bool chosen = false;
+        while (!chosen) {
+            printf("Select BASIC: [1] EhBASIC  [2] MS-BASIC 68K 64K  "
+                   "[T] transfer to A:  [L] list slots\n");
+            int sel = wait_key();
+            if (sel == '1') {
+                use_msbasic = false;
+                chosen = true;
+            } else if (sel == '2') {
+                use_msbasic = true;
+                chosen = true;
+            } else if (sel == 't' || sel == 'T') {
+                transfer_menu();
+            } else if (sel == 'l' || sel == 'L') {
+                print_a_slots();
+                print_catalog();
+            }
         }
+        // Start CLK via PWM on GP29 (自動計算で周波数設定)
+        printf("CLK-ON\n");
+        gpio_set_function(CLK_PIN, GPIO_FUNC_PWM);
+        uint slice_num = pwm_gpio_to_slice_num(CLK_PIN);
+        uint chan = pwm_gpio_to_channel(CLK_PIN);
+
+       float desired_freq = 10000000.0f;    // 10MHz
+    //    float desired_freq = 8000000.0f;    // 8MHz
+
+       pwm_set_frequency(slice_num, chan, desired_freq);
+        sleep_ms(200);
+
+        printf("ROMエミュレータ起動 - core1\n");
+        if (!first_session) {
+            // core1 returned from busemu last session; reset
+            // it before relaunching.
+            multicore_reset_core1();
+        }
+        first_session = false;
+        multicore_launch_core1(busemu);
+        emu_flg = true;
+
+        // Load the selected program into simulated memory.
+        // Clear first so a soft-returned session sees the
+        // same zeroed RAM as a cold boot.
+        memset(memory, 0, MEMORY_SIZE);
+        if (use_msbasic) {
+            load_to_memory(memory, MSBASIC68K, msbasic68k_size, 0x0000);
+            printf("MS-BASIC 68K 64K loaded to memory (size=%d bytes, sum=%u)\n",
+                   msbasic68k_size, (unsigned)MSBASIC68K_BSD_SUM);
+        } else {
+            load_to_memory(memory, EhBASIC, ehbasic_size, 0x0000);
+            printf("EhBASIC loaded to memory (size=%d bytes)\n", ehbasic_size);
+        }
+
+        printf("RESET-OFF\n");
+        printf("Start..\n");
+        // Release reset
+        gpio_set_dir(RESET_PIN, GPIO_IN);   // RESET-OFF (open-drain style)
+        uart_task();  // Start UART task on core 0
+
+        pwm_set_enabled(slice_num, false);
+
+        printf("\nStopped.\n");
+        // busemu の終了を待ってからスロットを触る (競合回避)
+        for (int i = 0; i < 200 && emu_flg; i++) {
+            sleep_ms(10);
+        }
+        halt_menu();  // R returns here; loop back to the boot menu
     }
-    // Start CLK via PWM on GP29 (自動計算で周波数設定)
-    printf("CLK-ON\n");
-    gpio_set_function(CLK_PIN, GPIO_FUNC_PWM);
-    uint slice_num = pwm_gpio_to_slice_num(CLK_PIN);
-    uint chan = pwm_gpio_to_channel(CLK_PIN);
-
-   float desired_freq = 10000000.0f;    // 10MHz
-//    float desired_freq = 8000000.0f;    // 8MHz
-
-   pwm_set_frequency(slice_num, chan, desired_freq);
-    sleep_ms(200);
-
-    printf("ROMエミュレータ起動 - core1\n");
-    multicore_launch_core1(busemu);
-    emu_flg = true;
-
-    // Load the selected program into simulated memory
-    if (use_msbasic) {
-        load_to_memory(memory, MSBASIC68K, msbasic68k_size, 0x0000);
-        printf("MS-BASIC 68K 64K loaded to memory (size=%d bytes, sum=%u)\n",
-               msbasic68k_size, (unsigned)MSBASIC68K_BSD_SUM);
-    } else {
-        load_to_memory(memory, EhBASIC, ehbasic_size, 0x0000);
-        printf("EhBASIC loaded to memory (size=%d bytes)\n", ehbasic_size);
-    }
-    // Wait for any keypress to proceed
-
-    printf("RESET-OFF\n");
-    printf("Start..\n");
-    // Release reset
-    gpio_set_dir(RESET_PIN, GPIO_IN);   // RESET-OFF (open-drain style)
-    uart_task();  // Start UART task on core 0
-
-    pwm_set_enabled(slice_num, false);
-
-    printf("\nStopped.\n");
-    // busemu の終了を待ってからスロットを触る (競合回避)
-    for (int i = 0; i < 200 && emu_flg; i++) {
-        sleep_ms(10);
-    }
-    halt_menu();
 }
