@@ -41,7 +41,7 @@ add_executable(EMUZ80_RP2040_PCB_MEZ68008_Firmware EMUZ80_RP2040_PCB_MEZ68008_Fi
         )
 
 pico_set_program_name(EMUZ80_RP2040_PCB_MEZ68008_Firmware "EMUZ80_RP2040_PCB_MEZ68008_Firmware")
-pico_set_program_version(EMUZ80_RP2040_PCB_MEZ68008_Firmware "0.1")
+pico_set_program_version(EMUZ80_RP2040_PCB_MEZ68008_Firmware "0.04")
 
 
 # Modify the below lines to enable/disable output over UART/USB

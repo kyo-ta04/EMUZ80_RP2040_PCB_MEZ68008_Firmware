@@ -9,11 +9,16 @@
  * 秋月電子通商 AE-RP2040 ボード上で動作。
  * RP2040 が 64KB RAM + MC6850 互換 ACIA (0xE000) をエミュレート。
  *
+ * 0.04 (Step 5): $E010-$E01B にスロット装置を追加
+ * (EMUC テープブロック意味論のミラー。A: 4x32KB SRAM、
+ * B: 焼き込みカタログ。詳細は slotdev.h と MANUAL.md)。
+ *
  * Author:  DragonBallEZ
  * License: MIT
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "pico/stdlib.h"
 #include "hardware/gpio.h"
@@ -60,6 +65,7 @@ static volatile bool    __attribute__((section(".scratch_x"))) emu_flg = false;
 
 #include "ehbasic.h"  // EhBASIC program image
 #include "msbasic68k.h"  // MS-BASIC 68K program image
+#include "slotdev.h"  // slot device $E010-$E01B (Step 5)
 // #include "ehbasic030.h"  // EhBASIC program image
 
 static void load_to_memory(uint8_t *mem, const uint8_t *data, size_t len, uint16_t offset) {
@@ -166,6 +172,8 @@ void __time_critical_func(busemu)(void) {
                     // Data: return char if available, else 0
                     data = uart_rx_ready ? uart_rx_data : 0;
                     uart_rx_ready = false;  // consume the char
+                } else if (adrs >= SLOT_BASE && adrs <= SLOT_BASE + 11u) {
+                    data = slotdev_read(adrs - SLOT_BASE);
                 } else {
                     data = 0;
                 }
@@ -176,14 +184,24 @@ void __time_critical_func(busemu)(void) {
             dtack_low();  // DTACK low to acknowledge immediately
         } else {        // Write cycle
             data = (gpio >> DATA_SHIFT) & 0xFFu;
-            if (adrs != ACIAD) {
-                mem[adrs] = data;
-            } else {
-                if (uart_tx_ready) {       // 送信可能な場合のみ送信データを格納
-                    uart_tx_data = data;
-                    uart_tx_ready = false; // mark as busy
-                } else {               // 送信中の場合は無視する（バッファオーバーフロー防止）
+            if ((adrs & 0xFF00u) == 0xE000u) {
+                // I/O page: only ACIAD and the slot device take
+                // writes.  0.03 let $E001-$E0FF writes land in a
+                // RAM shadow (mem[adrs]); nothing depended on it
+                // (reads of the page never returned RAM), so
+                // dropping them is EhBASIC-safe: an ACIA control
+                // write to $E001 was already a no-op in effect.
+                if (adrs == ACIAD) {
+                    if (uart_tx_ready) {       // 送信可能な場合のみ送信データを格納
+                        uart_tx_data = data;
+                        uart_tx_ready = false; // mark as busy
+                    } else {               // 送信中の場合は無視する（バッファオーバーフロー防止）
+                    }
+                } else if (adrs >= SLOT_BASE && adrs <= SLOT_BASE + 11u) {
+                    slotdev_write(adrs - SLOT_BASE, data);
                 }
+            } else {
+                mem[adrs] = data;
             }
 //            printf("RW=%d ADRS=%04X DATA=%02X\n", rw, adrs, data);
             dtack_low();  // DTACK low to acknowledge immediately
@@ -233,6 +251,251 @@ void uart_task(void) {
 
 
 
+//
+// --- Slot listing / boot-menu transfer / post-halt dump (core 0) ---
+// Runs only while the CPU is held in RESET (boot menu) or after
+// busemu has exited (post-halt), so slot state has no concurrent
+// bus-path access.  Transfer format is the EMUC PC format:
+//   <byte count decimal> <BSD sum hex> [name]
+//   begin 644 <name>
+//   <uuencode lines>
+//   `
+//   end
+// Termination is by byte count; CR is skipped (LF/CRLF/CR all
+// work).  tools/mkpayload.py produces and checks this format.
+//
+
+static void print_catalog(void) {
+    printf("B: catalog (%u files):\n", (unsigned)FLASH_CATALOG_COUNT);
+    for (uint32_t i = 0; i < FLASH_CATALOG_COUNT; i++) {
+        printf("  slot %u  %-16s %6lu bytes  sum %04X\n",
+               (unsigned)(SLOT_A_COUNT + i), flash_catalog[i].name,
+               (unsigned long)flash_catalog[i].len, flash_catalog[i].sum);
+    }
+}
+
+static void print_a_slots(void) {
+    printf("A: slots (SRAM, volatile):\n");
+    for (uint32_t s = 0; s < SLOT_A_COUNT; s++) {
+        printf("  slot %u  %-16s %6lu bytes  sum %04X\n",
+               (unsigned)s,
+               slot_name_len[s] ? slot_name[s] : "(unnamed)",
+               (unsigned long)slot_wp[s], slot_sum[s]);
+    }
+}
+
+static int wait_key(void) {
+    int c;
+    while ((c = getchar_timeout_us(0)) == PICO_ERROR_TIMEOUT) {
+        tight_loop_contents();
+    }
+    return c;
+}
+
+/* Read one line (CR/LF terminated, CR skipped).  Returns false
+ * on 30 s of silence.  The line is NUL-terminated without the
+ * terminator. */
+static bool read_line(char *buf, int cap) {
+    int n = 0;
+    int idle = 0;
+    while (true) {
+        int c = getchar_timeout_us(10000);
+        if (c == PICO_ERROR_TIMEOUT) {
+            if (++idle > 3000) return false;   /* ~30 s */
+            continue;
+        }
+        idle = 0;
+        if (c == '\r' || c == '\n') {
+            if (n == 0) continue;              /* skip blank lines */
+            buf[n] = '\0';
+            return true;
+        }
+        if (n < cap - 1) buf[n++] = (char)c;
+    }
+}
+
+static bool name_valid(const char *s) {
+    uint32_t n = 0;
+    for (; s[n]; n++) {
+        char c = s[n];
+        bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                  (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    return n >= 1 && n <= SLOT_NAME_MAX;
+}
+
+static int uu_dec(char c) {
+    return (c == '`' || c == ' ') ? 0 : (c - 32) & 63;
+}
+
+/* Decode one uuencode line into out (at most `want` bytes).
+ * Returns the byte count decoded (0 for the "`" terminator). */
+static uint32_t uu_decode_line(const char *line, uint8_t *out, uint32_t want) {
+    int cnt = uu_dec(line[0]);
+    if (cnt <= 0) return 0;
+    uint32_t n = 0;
+    const char *p = line + 1;
+    while (p[0] && p[1] && p[2] && p[3] && n < (uint32_t)cnt && n < want) {
+        int a = uu_dec(p[0]), b = uu_dec(p[1]);
+        int c = uu_dec(p[2]), d = uu_dec(p[3]);
+        uint8_t g[3] = { (uint8_t)((a << 2) | (b >> 4)),
+                         (uint8_t)(((b & 15) << 4) | (c >> 2)),
+                         (uint8_t)(((c & 3) << 6) | d) };
+        for (int i = 0; i < 3 && n < (uint32_t)cnt && n < want; i++) {
+            out[n++] = g[i];
+        }
+        p += 4;
+    }
+    return n;
+}
+
+static void transfer_menu(void) {
+    printf("\nTransfer into A: slot (0-3, ESC = abort): ");
+    int k = wait_key();
+    if (k < '0' || k > '3') {
+        printf("aborted\n");
+        return;
+    }
+    uint32_t slot = (uint32_t)(k - '0');
+    printf("%u\nSend payload now (header + uuencode; 30s silence aborts):\n",
+           (unsigned)slot);
+
+    char line[128];
+    /* Header: skip ';' comment lines, then "<count> <sumhex> [name]". */
+    unsigned long count = 0;
+    unsigned long want_sum = 0;
+    char hdr_name[32] = "";
+    bool have_hdr = false;
+    while (read_line(line, sizeof line)) {
+        if (line[0] == ';') continue;
+        char *end;
+        count = strtoul(line, &end, 10);
+        if (end == line) continue;
+        want_sum = strtoul(end, &end, 16);
+        while (*end == ' ') end++;
+        if (*end) {
+            strncpy(hdr_name, end, sizeof hdr_name - 1);
+            hdr_name[sizeof hdr_name - 1] = '\0';
+            char *sp = strchr(hdr_name, ' ');
+            if (sp) *sp = '\0';
+        }
+        have_hdr = true;
+        break;
+    }
+    if (!have_hdr) {
+        printf("NG: no header (timeout)\n");
+        return;
+    }
+    if (count == 0 || count > SLOT_SIZE) {
+        printf("NG: byte count %lu out of range (1..%u)\n",
+               count, (unsigned)SLOT_SIZE);
+        return;
+    }
+    /* begin line */
+    char begin_name[32] = "";
+    bool have_begin = false;
+    while (read_line(line, sizeof line)) {
+        if (strncmp(line, "begin ", 6) == 0) {
+            const char *p = line + 6;
+            while (*p && *p != ' ') p++;        /* skip mode */
+            while (*p == ' ') p++;
+            strncpy(begin_name, p, sizeof begin_name - 1);
+            begin_name[sizeof begin_name - 1] = '\0';
+            have_begin = true;
+            break;
+        }
+    }
+    if (!have_begin) {
+        printf("NG: no begin line (timeout)\n");
+        return;
+    }
+    /* uu body, terminated by byte count; decoded in place
+     * into the slot (no 32KB staging buffer in SRAM). */
+    uint32_t got = 0;
+    while (got < count) {
+        if (!read_line(line, sizeof line)) {
+            printf("\nNG: timeout at %lu/%lu bytes\n",
+                   (unsigned long)got, count);
+            slotdev_clear_a(slot);
+            return;
+        }
+        if (strcmp(line, "end") == 0) break;
+        got += uu_decode_line(line, slot_data[slot] + got,
+                              (uint32_t)count - got);
+        if ((got & 0x1FFFu) == 0 && got > 0) {
+            printf("  %lu/%lu\n", (unsigned long)got, count);
+        }
+    }
+    uint16_t sum = 0;
+    for (uint32_t i = 0; i < got; i++) {
+        sum = slot_bsd_update(sum, slot_data[slot][i]);
+    }
+    if (got != count || sum != (uint16_t)want_sum) {
+        printf("NG: got %lu bytes sum %04X (header %lu %04lX); slot cleared\n",
+               (unsigned long)got, sum, count, want_sum);
+        slotdev_clear_a(slot);
+        return;
+    }
+    const char *name = hdr_name[0] ? hdr_name : begin_name;
+    if (!name_valid(name)) {
+        printf("warning: name \"%s\" invalid, stored unnamed\n", name);
+        name = NULL;
+    }
+    slotdev_commit_a(slot, got, name);
+    printf("OK: A: slot %u <- %s (%lu bytes, sum %04X)\n",
+           (unsigned)slot, name ? name : "(unnamed)",
+           (unsigned long)got, sum);
+}
+
+static char uu_enc(int v) {
+    return v == 0 ? '`' : (char)(v + 32);
+}
+
+static void dump_slot(uint32_t s) {
+    const char *name = slot_name_len[s] ? slot_name[s] : "file";
+    printf("%lu %04X %s\n", (unsigned long)slot_wp[s], slot_sum[s], name);
+    printf("begin 644 %s\n", name);
+    for (uint32_t i = 0; i < slot_wp[s]; i += 45) {
+        uint32_t chunk = slot_wp[s] - i;
+        if (chunk > 45) chunk = 45;
+        putchar(uu_enc((int)chunk));
+        for (uint32_t j = 0; j < chunk; j += 3) {
+            uint8_t g[3] = {0, 0, 0};
+            for (uint32_t t = 0; t < 3 && j + t < chunk; t++) {
+                g[t] = slot_data[s][i + j + t];
+            }
+            putchar(uu_enc(g[0] >> 2));
+            putchar(uu_enc(((g[0] & 3) << 4) | (g[1] >> 4)));
+            putchar(uu_enc(((g[1] & 15) << 2) | (g[2] >> 6)));
+            putchar(uu_enc(g[2] & 63));
+        }
+        putchar('\n');
+    }
+    printf("`\nend\n");
+}
+
+/* Post-halt menu (after Ctrl-\): dump A: slots for PC-side
+ * verification, list slots, or reboot into the boot menu. */
+static void halt_menu(void) {
+    printf("\nHalted. [0-3] dump A: slot  [L] list slots  [R] reboot\n");
+    while (true) {
+        int k = wait_key();
+        if (k >= '0' && k <= '3') {
+            dump_slot((uint32_t)(k - '0'));
+            printf("[0-3] dump  [L] list  [R] reboot\n");
+        } else if (k == 'l' || k == 'L') {
+            print_a_slots();
+            print_catalog();
+        } else if (k == 'r' || k == 'R') {
+            printf("Rebooting..\n");
+            sleep_ms(100);
+            *(volatile uint32_t *)0xE000ED0Cu = 0x05FA0004u;  /* SYSRESETREQ */
+            while (true) tight_loop_contents();
+        }
+    }
+}
+
 int main() {
     // === Overclock setup (change TARGET_SYS_CLK_KHZ above to switch easily) ===
     uint32_t target_khz = TARGET_SYS_CLK_KHZ;
@@ -253,7 +516,7 @@ int main() {
     stdio_init_all();
     sleep_ms(2000);
 
-    printf("EMUZ80_RP2040 MEZ68008 - 0.03\n");
+    printf("EMUZ80_RP2040 MEZ68008 - 0.04\n");
     if (clock_ok) {
         printf("sysclk %0.3fMHz\n", target_khz / 1000.0f);
     } else {
@@ -298,15 +561,34 @@ int main() {
     gpio_set_dir(RESET_PIN, GPIO_OUT);
     printf("RESET-ON\n");
 
-  
-    // デュアルブート選択: '2' で MS-BASIC 68K、それ以外のキーで EhBASIC
-    printf("Select BASIC: [1] EhBASIC  [2] MS-BASIC 68K\n");
-    printf("hit key 1 or 2 (other key = EhBASIC)\n");
-    int sel;
-    while ((sel = getchar_timeout_us(0)) == PICO_ERROR_TIMEOUT) {
-        tight_loop_contents();  // yield a bit
+
+    // スロット装置初期化 + カタログ印字 (スモーク照合用)
+    slotdev_init();
+    print_catalog();
+    print_a_slots();
+
+    // デュアルブート選択: '1' EhBASIC / '2' MS-BASIC 68K 64K。
+    // 'T' で A: スロットへの転送、'L' でスロット一覧。
+    // (0.03 の「その他のキー = EhBASIC」は廃止し、不明キーは無視)
+    bool use_msbasic = false;
+    bool chosen = false;
+    while (!chosen) {
+        printf("Select BASIC: [1] EhBASIC  [2] MS-BASIC 68K 64K  "
+               "[T] transfer to A:  [L] list slots\n");
+        int sel = wait_key();
+        if (sel == '1') {
+            use_msbasic = false;
+            chosen = true;
+        } else if (sel == '2') {
+            use_msbasic = true;
+            chosen = true;
+        } else if (sel == 't' || sel == 'T') {
+            transfer_menu();
+        } else if (sel == 'l' || sel == 'L') {
+            print_a_slots();
+            print_catalog();
+        }
     }
-    const bool use_msbasic = (sel == '2');
     // Start CLK via PWM on GP29 (自動計算で周波数設定)
     printf("CLK-ON\n");
     gpio_set_function(CLK_PIN, GPIO_FUNC_PWM);
@@ -326,7 +608,8 @@ int main() {
     // Load the selected program into simulated memory
     if (use_msbasic) {
         load_to_memory(memory, MSBASIC68K, msbasic68k_size, 0x0000);
-        printf("MS-BASIC 68K loaded to memory (size=%d bytes)\n", msbasic68k_size);
+        printf("MS-BASIC 68K 64K loaded to memory (size=%d bytes, sum=%u)\n",
+               msbasic68k_size, (unsigned)MSBASIC68K_BSD_SUM);
     } else {
         load_to_memory(memory, EhBASIC, ehbasic_size, 0x0000);
         printf("EhBASIC loaded to memory (size=%d bytes)\n", ehbasic_size);
@@ -342,8 +625,9 @@ int main() {
     pwm_set_enabled(slice_num, false);
 
     printf("\nStopped.\n");
-
-    while (true) {
-        tight_loop_contents();
+    // busemu の終了を待ってからスロットを触る (競合回避)
+    for (int i = 0; i < 200 && emu_flg; i++) {
+        sleep_ms(10);
     }
+    halt_menu();
 }

@@ -1,0 +1,175 @@
+/*
+ * slotdev_host_test.c - host-side semantics test for slotdev.h.
+ *
+ * Build & run (no Pico SDK needed):
+ *   gcc -std=c11 -Wall -Wextra -I.. -o /tmp/slotdev_host_test \
+ *       tools/slotdev_host_test.c && /tmp/slotdev_host_test
+ * (run from the firmware folder)
+ *
+ * Covers the recon section 2.1 contract: select/rewind/EOF,
+ * CMD2 on B:, LEN 3-byte LE, name register/readback with
+ * uppercase + 16-char cap, CMD6 length reset, CMD5 sum,
+ * full-write error, the ruling-7 CMD4-under-bit3 deviation,
+ * catalog read, SYSCTL ignored, per-slot RP persistence.
+ */
+#include <stdio.h>
+#include <string.h>
+#include "../slotdev.h"
+
+static int fails;
+#define CHECK(cond, msg) do { \
+    if (!(cond)) { printf("FAIL: %s (line %d)\n", msg, __LINE__); fails++; } \
+    else { printf("ok: %s\n", msg); } \
+} while (0)
+
+static uint16_t bsd(const uint8_t *p, uint32_t n) {
+    uint16_t s = 0;
+    for (uint32_t i = 0; i < n; i++) s = slot_bsd_update(s, p[i]);
+    return s;
+}
+
+static void sel(uint8_t s) { slotdev_write(2, s); }
+static void cmd(uint8_t c) { slotdev_write(3, c); }
+static void ncmd(uint8_t c) { slotdev_write(8, c); }
+static uint8_t sta(void) { return slotdev_read(1); }
+static uint8_t nstat(void) { return slotdev_read(8); }
+
+static void write_str(const char *s) {
+    while (*s) slotdev_write(0, (uint8_t)*s++);
+}
+
+static uint32_t read_all(uint8_t *buf, uint32_t cap) {
+    uint32_t n = 0;
+    while ((sta() & 0x01) && n < cap) buf[n++] = slotdev_read(0);
+    return n;
+}
+
+static void read_name(char *buf) {
+    ncmd(4);
+    uint32_t n = nstat();
+    uint32_t i = 0;
+    for (; i < n; i++) buf[i] = (char)slotdev_read(7);
+    buf[i] = '\0';
+}
+
+int main(void) {
+    slotdev_init();
+    uint8_t buf[64];
+    char nm[32];
+
+    /* --- A: write / read / rewind / EOF --- */
+    sel(1);
+    cmd(2);
+    write_str("HELLO\r\n");
+    CHECK(slotdev_read(4) == 7 && slotdev_read(5) == 0 && slotdev_read(6) == 0,
+          "LEN 3-byte LE = 7");
+    CHECK((sta() & 0x03) == 0x03, "STA bit0+bit1 after write");
+    cmd(1);
+    uint32_t n = read_all(buf, sizeof buf);
+    CHECK(n == 7 && memcmp(buf, "HELLO\r\n", 7) == 0, "readback after rewind");
+    CHECK((sta() & 0x01) == 0, "EOF bit0 clear");
+    CHECK(slotdev_read(0) == 0, "EOF read returns 0");
+
+    /* --- CMD5 sum --- */
+    ncmd(5);
+    uint16_t got = (uint16_t)(slotdev_read(9) | (slotdev_read(10) << 8));
+    CHECK(got == bsd((const uint8_t *)"HELLO\r\n", 7), "CMD5 BSD sum");
+
+    /* --- name register: CMD6 resets, uppercase, 16 cap --- */
+    ncmd(6);
+    CHECK(nstat() == 0, "CMD6 stat 0");
+    const char *raw = "myprog.bas0123456789";
+    for (const char *p = raw; *p; p++) slotdev_write(7, (uint8_t)*p);
+    ncmd(1);
+    read_name(nm);
+    CHECK(strcmp(nm, "MYPROG.BAS012345") == 0, "name uppercased, capped at 16");
+    ncmd(6);
+    slotdev_write(7, 'X');
+    ncmd(1);
+    read_name(nm);
+    CHECK(strcmp(nm, "X") == 0, "CMD6 resets name length");
+    ncmd(3);
+    read_name(nm);
+    CHECK(nm[0] == '\0' && nstat() == 0, "CMD3 clears name");
+
+    /* --- per-slot RP persistence (select does not rewind) --- */
+    sel(1); cmd(1);
+    CHECK(slotdev_read(0) == 'H', "slot1 first byte");
+    sel(2); cmd(2); write_str("AB");
+    sel(1);
+    CHECK(slotdev_read(0) == 'E', "slot1 RP persisted across select");
+
+    /* --- invalid select: bit3, selection unchanged, CMD4 = 0 --- */
+    sel(35 + 1);  /* first invalid (VALID = 4 + 3 = 7) */
+    CHECK((sta() & 0x08) != 0, "invalid select sets bit3");
+    read_name(nm);
+    CHECK(nstat() == 0 && nm[0] == '\0', "CMD4 under bit3 returns length 0 (ruling 7)");
+    CHECK(slotdev_read(7) == 0, "NAMEDAT under bit3 leaks nothing");
+    sel(1);
+    CHECK((sta() & 0x08) == 0, "valid select clears bit3");
+
+    /* --- B: catalog read, CMD2/CMD6/CMD3 guarded --- */
+    sel(4);  /* ASCIIART.BAS */
+    CHECK((sta() & 0x04) != 0 && (sta() & 0x02) == 0, "B: STA bit2 set, bit1 clear");
+    uint32_t len = slotdev_read(4) | (slotdev_read(5) << 8) | (slotdev_read(6) << 16);
+    CHECK(len == 314, "catalog LEN = 314");
+    cmd(1);
+    CHECK(slotdev_read(0) == '1' && slotdev_read(0) == '0', "catalog DATA read");
+    cmd(2);
+    CHECK((sta() & 0x08) != 0, "CMD2 on B: sets error");
+    sel(4);
+    ncmd(6);
+    CHECK(nstat() == 0xFF, "CMD6 on B: -> $FF");
+    ncmd(3);
+    CHECK(nstat() == 0xFF, "CMD3 on B: -> $FF");
+    read_name(nm);
+    CHECK(strcmp(nm, "ASCIIART.BAS") == 0, "catalog name intact");
+    slotdev_write(0, 'Z');
+    CHECK((sta() & 0x08) != 0, "DATA write on B: sets error");
+    ncmd(5);
+    got = (uint16_t)(slotdev_read(9) | (slotdev_read(10) << 8));
+    CHECK(got == 0xD05D, "catalog CMD5 sum D05D");
+
+    /* --- full write --- */
+    sel(3); cmd(2);
+    for (uint32_t i = 0; i < SLOT_SIZE; i++) slotdev_write(0, (uint8_t)i);
+    CHECK((sta() & 0x02) == 0, "full: bit1 clear");
+    slotdev_write(0, 0xAA);
+    CHECK((sta() & 0x08) != 0, "full write sets error");
+    len = slotdev_read(4) | (slotdev_read(5) << 8) | (slotdev_read(6) << 16);
+    CHECK(len == SLOT_SIZE, "full: LEN = SLOT_SIZE");
+
+    /* --- SYSCTL ignored, write-only regs read 0 --- */
+    slotdev_write(11, 0x01);
+    CHECK(slotdev_read(11) == 0 && slotdev_read(2) == 0 && slotdev_read(3) == 0,
+          "SYSCTL/SLT/CMD read as 0");
+
+    /* --- core0 store/clear helpers --- */
+    CHECK(slotdev_store_a(0, (const uint8_t *)"10 END\r\n", 8, "t.bas"),
+          "store_a ok");
+    sel(0); cmd(1);
+    n = read_all(buf, sizeof buf);
+    CHECK(n == 8 && memcmp(buf, "10 END\r\n", 8) == 0, "store_a readback");
+    read_name(nm);
+    CHECK(strcmp(nm, "T.BAS") == 0, "store_a name uppercased");
+    CHECK(!slotdev_store_a(4, buf, 1, "X"), "store_a rejects B: slot");
+    slotdev_clear_a(0);
+    CHECK(slotdev_read(4) == 0, "clear_a empties slot");
+
+    /* --- commit_a (in-place decode path) --- */
+    memcpy(slot_data[2], "20 GOTO 20\r\n", 12);
+    CHECK(slotdev_commit_a(2, 12, "loop.bas"), "commit_a ok");
+    sel(2); cmd(1);
+    n = read_all(buf, sizeof buf);
+    CHECK(n == 12 && memcmp(buf, "20 GOTO 20\r\n", 12) == 0,
+          "commit_a readback");
+    ncmd(5);
+    got = (uint16_t)(slotdev_read(9) | (slotdev_read(10) << 8));
+    CHECK(got == bsd((const uint8_t *)"20 GOTO 20\r\n", 12),
+          "commit_a sum");
+    read_name(nm);
+    CHECK(strcmp(nm, "LOOP.BAS") == 0, "commit_a name");
+
+    printf(fails ? "RESULT: %d FAIL\n" : "RESULT: ALL PASS\n", fails);
+    return fails ? 1 : 0;
+}
