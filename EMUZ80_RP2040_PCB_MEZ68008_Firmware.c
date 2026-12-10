@@ -27,6 +27,7 @@
 #include "hardware/structs/sio.h"
 #include "pico/platform.h" 
 #include "hardware/vreg.h"
+#include "hardware/watchdog.h"
 #include "pico/multicore.h"
 #include "tusb.h" // TinyUSB
 
@@ -492,8 +493,14 @@ static void halt_menu(void) {
             print_catalog();
         } else if (k == 'r' || k == 'R') {
             printf("Rebooting..\n");
+            stdio_flush();
             sleep_ms(100);
-            *(volatile uint32_t *)0xE000ED0Cu = 0x05FA0004u;  /* SYSRESETREQ */
+            /* watchdog_reboot, not raw AIRCR SYSRESETREQ: the
+             * raw write left the board silent on hardware
+             * (2026-12-11 smoke).  Note USB CDC re-enumerates
+             * across the reset, so the host terminal must
+             * reopen the COM port to see the boot menu. */
+            watchdog_reboot(0, 0, 0);
             while (true) tight_loop_contents();
         }
     }
