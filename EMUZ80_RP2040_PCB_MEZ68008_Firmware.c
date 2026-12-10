@@ -57,8 +57,11 @@
 
 #define DTACK_MASK (1u << DTACK_PIN)
 
-// 68000 memory emulation area (64KB) aligned to 64KB boundary for performance
-static uint8_t __attribute__((aligned(65536))) __not_in_flash("bus_memory")  memory[MEMORY_SIZE];
+// 68000 memory emulation area (64KB).  No 64KB alignment: busemu
+// indexes mem[adrs] through a base register, so alignment buys
+// nothing and the 64KB section alignment wasted up to 64KB of
+// RAM (0.04 link overflow: RAM overflowed by 77304 bytes).
+static uint8_t __attribute__((aligned(4))) __not_in_flash("bus_memory")  memory[MEMORY_SIZE];
 
 // Flag to indicate if the bus emulation is running (shared between cores)
 static volatile bool    __attribute__((section(".scratch_x"))) emu_flg = false;  

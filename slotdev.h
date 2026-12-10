@@ -53,16 +53,23 @@
  * No concurrent access by construction.
  *
  * SRAM accounting (RP2040 main SRAM 256KB + 4KBx2 scratch):
- *   memory[65536]        64KB  (main .c, 64KB-aligned)
+ *   memory[65536]        64KB  (main .c)
  *   slot_data[4][32768] 128KB  (this file)
  *   slot tables          ~2KB  (rp/wp/sum/name/name_len + chan)
  *   SDK/TinyUSB/stacks  20-40KB (confirm in build .map)
- * Total ~215-235KB of 256KB: fits by accounting, but the build
- * log memory report / .map is the proof (see smoke card).
- * Fallback if it does not fit: SLOT_SIZE 16384 (4x16KB, 64KB)
- * is a device-side-only change (BASIC geometry is slot-count
- * based); the cost is silent truncation of keyword-dense
- * >16KB SAVEs (recon section 5).
+ * First 0.04 link FAILED: RAM overflowed by 77304 bytes
+ * (.bss VMA 20031140-200525f7).  Cause: memory[] carried
+ * aligned(65536) from 0.03, wasting up to 64KB of section
+ * alignment padding that 0.03's empty RAM hid.  busemu
+ * indexes mem[adrs] via a base register, so the alignment
+ * bought nothing; it is now aligned(4).  If the link still
+ * overflows, read the .map section sizes before shrinking
+ * slots: fallback SLOT_SIZE 24576 (4x24KB, saves 32KB) or
+ * 16384 (4x16KB, saves 64KB) are device-side-only changes
+ * (BASIC geometry is slot-count based); the cost is silent
+ * truncation of keyword-dense SAVEs above the slot size
+ * (recon section 5: realistic max ~13.3KB, pathological
+ * ~32.0KB).
  */
 
 #ifndef SLOTDEV_H
