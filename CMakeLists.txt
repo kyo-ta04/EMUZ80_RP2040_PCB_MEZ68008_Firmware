@@ -62,6 +62,7 @@ target_include_directories(EMUZ80_RP2040_PCB_MEZ68008_Firmware PRIVATE
 target_link_libraries(EMUZ80_RP2040_PCB_MEZ68008_Firmware 
         hardware_pio
         hardware_pwm
+        hardware_watchdog
         )
 
 pico_add_extra_outputs(EMUZ80_RP2040_PCB_MEZ68008_Firmware)
