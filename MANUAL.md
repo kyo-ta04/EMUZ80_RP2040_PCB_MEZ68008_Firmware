@@ -16,33 +16,26 @@ MS-BASIC 68K は、Microsoft が MIT ライセンスで公開した
 ## 起動と選択
 
 電源を入れると（またはリセットすると）ファームウェアが
-B: カタログと A: スロットの状態を印字して、選択メニューを
-出します：
+選択メニューを出します（スロット一覧は起動時には印字
+されません。`L` で表示できます）：
 
 ```
 EMUZ80_RP2040 MEZ68008 - 0.04
 ...
-B: catalog (3 files):
-  slot 4  ASCIIART.BAS       314 bytes  sum D05D
-  slot 5  MIDSOAK.BAS       2294 bytes  sum 815D
-  slot 6  S7PROBE.BAS        199 bytes  sum 7210
-A: slots (SRAM, volatile):
-  slot 0  (unnamed)            0 bytes  sum 0000
-  ...
-Select BASIC: [1] EhBASIC  [2] MS-BASIC 68K 64K  [T] transfer to A:  [L] list slots
+Select BASIC: [1] EhBASIC  [2] MS-BASIC 68K R2.8-64KB  [T] transfer to A:  [L] list slots
 ```
 
-- `2` を押すと MS-BASIC 68K 64K
+- `2` を押すと MS-BASIC 68K R2.8-64KB
 - `1` で EhBASIC（従来どおり）
 - `T` で A: スロットへの転送モード（下記）
-- `L` でスロット一覧の再印字
+- `L` でスロット一覧の印字
 - その他のキーは無視されます（0.03 の「その他のキー =
   EhBASIC」は廃止）
 
 MS-BASIC 68K を選ぶと、ロードログの後にこう出ます：
 
 ```
-MS-BASIC 68K 64K loaded to memory (size=29206 bytes, sum=41032)
+MS-BASIC 68K R2.8-64KB loaded to memory (size=29206 bytes, sum=41032)
 ### MS-BASIC 68K ###
 COPYRIGHT 1977 BY MICROSOFT CO.
 PORTED FROM 6502 TO MC68000

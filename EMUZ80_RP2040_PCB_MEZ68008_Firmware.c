@@ -583,16 +583,16 @@ int main() {
         gpio_put(RESET_PIN, 0);
         gpio_set_dir(RESET_PIN, GPIO_OUT);
         slotdev_session_reset();
-        print_catalog();
-        print_a_slots();
+        // No slot listing at startup (Kyo, 2026-12-11);
+        // the L key still lists on demand.
 
-        // デュアルブート選択: '1' EhBASIC / '2' MS-BASIC 68K 64K。
+        // デュアルブート選択: '1' EhBASIC / '2' MS-BASIC 68K R2.8-64KB。
         // 'T' で A: スロットへの転送、'L' でスロット一覧。
         // (0.03 の「その他のキー = EhBASIC」は廃止し、不明キーは無視)
         bool use_msbasic = false;
         bool chosen = false;
         while (!chosen) {
-            printf("Select BASIC: [1] EhBASIC  [2] MS-BASIC 68K 64K  "
+            printf("Select BASIC: [1] EhBASIC  [2] MS-BASIC 68K R2.8-64KB  "
                    "[T] transfer to A:  [L] list slots\n");
             int sel = wait_key();
             if (sel == '1') {
@@ -620,7 +620,7 @@ int main() {
        pwm_set_frequency(slice_num, chan, desired_freq);
         sleep_ms(200);
 
-        printf("ROMエミュレータ起動 - core1\n");
+        printf("ROM emulator start - core1\n");
         if (!first_session) {
             // core1 returned from busemu last session; reset
             // it before relaunching.
@@ -636,7 +636,7 @@ int main() {
         memset(memory, 0, MEMORY_SIZE);
         if (use_msbasic) {
             load_to_memory(memory, MSBASIC68K, msbasic68k_size, 0x0000);
-            printf("MS-BASIC 68K 64K loaded to memory (size=%d bytes, sum=%u)\n",
+            printf("MS-BASIC 68K R2.8-64KB loaded to memory (size=%d bytes, sum=%u)\n",
                    msbasic68k_size, (unsigned)MSBASIC68K_BSD_SUM);
         } else {
             load_to_memory(memory, EhBASIC, ehbasic_size, 0x0000);
