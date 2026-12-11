@@ -35,7 +35,7 @@ Select BASIC: [1] EhBASIC  [2] MS-BASIC 68K R2.8-64KB  [T] transfer to A:  [L] l
 MS-BASIC 68K を選ぶと、ロードログの後にこう出ます：
 
 ```
-MS-BASIC 68K R2.8-64KB loaded to memory (size=29212 bytes, sum=64933)
+MS-BASIC 68K R2.8-64KB loaded to memory (size=29244 bytes, sum=53704)
 ### MS-BASIC 68K ###
 COPYRIGHT 1977 BY MICROSOFT CO.
 PORTED FROM 6502 TO MC68000
@@ -81,7 +81,12 @@ CLOSE #1
 ```
 
 - 名前は 1–16 字（英数字と `. _ -`）。大文字化して保持
-  されます。裸の名前は A: として扱われます。
+  されます。裸の名前はまず A: を探し、読み込み
+  （LOAD / OPEN INPUT）では A: に無ければ B: カタログ
+  へフォールバックします（`LOAD "ASCIIART.BAS"` で
+  B: の絵が読めます）。保存は裸名でも A: へ入ります。
+- FILES の各行は「名前・バイト数・R/W・sum・スロット
+  番号（行末）」の順です。
 - A: の空きスロットへの割当ては自動です（名前で保存
   すれば空きスロットに入ります）。
 - B: へは書けません（`?FC ERROR`）。
