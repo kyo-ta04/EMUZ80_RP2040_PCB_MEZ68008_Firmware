@@ -40,7 +40,7 @@ Files: [D] DIR  [C] COPY  [E] DEL  [R] REN  [Y] TYPE  [?] help
 MS-BASIC 68K を選ぶと、ロードログの後にこう出ます：
 
 ```
-MS-BASIC 68K R2.8-64KB loaded to memory (size=29418 bytes, sum=47259)
+MS-BASIC 68K R2.8-64KB loaded to memory (size=29422 bytes, sum=19318)
 ### MS-BASIC 68K ###
 COPYRIGHT 1977 BY MICROSOFT CO.
 PORTED FROM 6502 TO MC68000
