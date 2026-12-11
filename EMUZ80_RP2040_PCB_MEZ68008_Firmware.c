@@ -13,9 +13,10 @@
  * (EMUC テープブロック意味論のミラー。A: 4x32KB SRAM、
  * B: 焼き込みカタログ。詳細は slotdev.h と MANUAL.md)。
  *
- * 0.05: 起動メニューにミニシェル (DOS顔サブセット) を追加
- * (DIR / COPY / DEL / REN / TYPE / HELP。ファーム側のみで
- * BASIC 像・バス経路は不変。詳細は minishell.h と MANUAL.md)。
+ * 0.05: DOS プロンプト (A> / B>) のミニシェルを追加
+ * (DIR / COPY / DEL / REN / TYPE / HELP / BASIC / EHBASIC /
+ * TRANSFER、ドライブ切替つき。ファーム側のみで BASIC 像・
+ * バス経路は不変。詳細は minishell.h と MANUAL.md)。
  *
  * Author:  DragonBallEZ
  * License: MIT
@@ -274,13 +275,16 @@ void uart_task(void) {
 // work).  tools/mkpayload.py produces and checks this format.
 //
 
-/* ---- Mini-shell (0.05): DIR printing + file verbs ----
- * DIR rows are byte-identical to BASIC FILES rows (the
- * formatting lives in minishell.h and is host-tested).  All
- * verbs run on core0 while the CPU is held in RESET, the
- * same no-concurrent-access invariant as the transfer menu.
- * SRAM: views/rows/line buffers are stack-local (< 1KB);
- * COPY is a direct slot-to-slot memcpy (no staging). */
+/* ---- Mini-shell (0.05): DOS prompt + file verbs ----
+ * A DOS-style command line (A> / B> prompt, drive switch,
+ * typed verbs) on core0 while the CPU is held in RESET,
+ * the same no-concurrent-access invariant as the transfer
+ * menu.  DIR rows are byte-identical to BASIC FILES rows
+ * (the formatting lives in minishell.h and is host-tested).
+ * SRAM: views/rows are stack-local (< 1KB) and the command
+ * line buffer is 49 bytes on the stack; COPY is a direct
+ * slot-to-slot memcpy (no staging).  The only new .bss is
+ * the 1-byte key pushback below. */
 
 static void build_views(ms_view_t *v) {
     for (uint32_t s = 0; s < SLOT_VALID; s++) {
@@ -292,6 +296,9 @@ static void build_views(ms_view_t *v) {
     }
 }
 
+/* Print DIR rows for [lo, hi).  The free-slot count prints
+ * only when the range covers the A: band (a B:-only listing
+ * has no free slots to count). */
 static void print_dir_range(uint32_t lo, uint32_t hi) {
     ms_view_t v[SLOT_TOTAL];
     build_views(v);
@@ -303,8 +310,12 @@ static void print_dir_range(uint32_t lo, uint32_t hi) {
         printf("%s\n", row);
         shown++;
     }
-    printf("%u file(s)  %u slot(s) free\n",
-           (unsigned)shown, (unsigned)ms_free_a_slots(v, SLOT_A_COUNT));
+    if (lo < SLOT_A_COUNT) {
+        printf("%u file(s)  %u slot(s) free\n",
+               (unsigned)shown, (unsigned)ms_free_a_slots(v, SLOT_A_COUNT));
+    } else {
+        printf("%u file(s)\n", (unsigned)shown);
+    }
 }
 
 static void print_dir_all(void) {
@@ -328,11 +339,13 @@ static int wait_key(void) {
     return c;
 }
 
-/* Argument line reader for the mini-shell verbs: echo, BS/DEL
- * erase, CR/LF ends, ESC/Ctrl-C aborts (returns false), 24
- * chars max (drive prefix + 16-char name + slack).  An empty
- * line is a valid answer (omitted argument). */
-static bool read_arg_line(const char *prompt, char *buf, int cap) {
+/* Command line reader for the shell prompt: echo, BS/DEL
+ * erase, CR/LF/CRLF ends (pair mate absorbed via pushback),
+ * ESC/Ctrl-C aborts the line (returns false; the caller
+ * reprompts).  Cap is the caller's buffer size (49 for the
+ * 48-char command line: verb + two drive-prefixed names
+ * fit).  An empty line is a valid answer (reprompt). */
+static bool read_cmd_line(const char *prompt, char *buf, int cap) {
     printf("%s", prompt);
     int n = 0;
     while (true) {
@@ -384,6 +397,7 @@ static const char *ms_err_msg(ms_err_t e) {
     case MS_NO_FREE:       return "No free slot";
     case MS_SELF_COPY:     return "File cannot be copied onto itself";
     case MS_TOO_BIG:       return "File too large";
+    case MS_WRITE_PROTECT: return "Write protect error";
     default:               return "Error";
     }
 }
@@ -397,28 +411,40 @@ static void slot_disp_name(uint32_t s, char *buf, int cap) {
     }
 }
 
-static void verb_dir(void) {
-    char line[25];
-    if (!read_arg_line("DIR (blank = all): ", line, sizeof line)) return;
-    if (!line[0]) {
-        print_dir_all();
+/* Parse one argument token into a spec; prints the error
+ * and returns false on failure. */
+static bool parse_arg_spec(const char *arg, ms_spec_t *sp) {
+    ms_err_t e = ms_parse_spec(arg, sp);
+    if (e != MS_OK) {
+        printf("%s\n", ms_err_msg(e));
+        return false;
+    }
+    return true;
+}
+
+/* DIR [drive: | file]: lists the current drive by default
+ * (DOS-like); a drive-only argument overrides the drive; a
+ * file argument lists that one file. */
+static void verb_dir(const ms_cmd_t *cmd, int cur) {
+    if (cmd->nargs == 0) {
+        uint32_t lo, hi;
+        ms_dir_range(cur, SLOT_A_COUNT, SLOT_VALID, &lo, &hi);
+        print_dir_range(lo, hi);
         return;
     }
     ms_spec_t sp;
-    ms_err_t e = ms_parse_spec(line, &sp);
-    if (e != MS_OK) {
-        printf("%s\n", ms_err_msg(e));
-        return;
-    }
+    if (!parse_arg_spec(cmd->arg1, &sp)) return;
     if (sp.drive_only) {
-        if (sp.drive == 1) print_dir_range(0, SLOT_A_COUNT);
-        else print_dir_range(SLOT_A_COUNT, SLOT_VALID);
+        uint32_t lo, hi;
+        ms_dir_range(sp.drive, SLOT_A_COUNT, SLOT_VALID, &lo, &hi);
+        print_dir_range(lo, hi);
         return;
     }
     ms_view_t v[SLOT_TOTAL];
     build_views(v);
     uint32_t slot;
-    e = ms_resolve_read(v, SLOT_VALID, SLOT_A_COUNT, &sp, &slot);
+    ms_err_t e = ms_resolve_read_cur(v, SLOT_VALID, SLOT_A_COUNT,
+                                     &sp, cur, &slot);
     if (e != MS_OK) {
         printf("%s\n", ms_err_msg(e));
         return;
@@ -426,20 +452,14 @@ static void verb_dir(void) {
     print_dir_range(slot, slot + 1);
 }
 
-static void verb_copy(void) {
-    char line[25];
-    if (!read_arg_line("COPY source: ", line, sizeof line)) return;
-    if (!line[0]) return;
+static void verb_copy(const ms_cmd_t *cmd, int cur) {
     ms_view_t v[SLOT_TOTAL];
     build_views(v);
     ms_spec_t sp;
-    ms_err_t e = ms_parse_spec(line, &sp);
-    if (e != MS_OK) {
-        printf("%s\n", ms_err_msg(e));
-        return;
-    }
+    if (!parse_arg_spec(cmd->arg1, &sp)) return;
     uint32_t src;
-    e = ms_resolve_read(v, SLOT_VALID, SLOT_A_COUNT, &sp, &src);
+    ms_err_t e = ms_resolve_read_cur(v, SLOT_VALID, SLOT_A_COUNT,
+                                     &sp, cur, &src);
     if (e != MS_OK) {
         printf("%s\n", ms_err_msg(e));
         return;
@@ -448,25 +468,19 @@ static void verb_copy(void) {
         printf("%s\n", ms_err_msg(MS_TOO_BIG));
         return;
     }
-    char dline[25];
-    if (!read_arg_line("destination (blank = same name): ",
-                       dline, sizeof dline)) return;
     ms_spec_t dsp;
     const ms_spec_t *dsp_p = NULL;
-    if (dline[0]) {
-        e = ms_parse_spec(dline, &dsp);
-        if (e != MS_OK) {
-            printf("%s\n", ms_err_msg(e));
-            return;
-        }
+    if (cmd->nargs >= 2) {
+        if (!parse_arg_spec(cmd->arg2, &dsp)) return;
         dsp_p = &dsp;
     }
     const char *src_name = slot_name_len[src] ? slot_name[src] : "";
     uint32_t dst;
     char dst_name[MS_NAME_MAX + 1];
     bool overwrite;
-    e = ms_resolve_copy_dest(v, SLOT_VALID, SLOT_A_COUNT, dsp_p,
-                             src, src_name, &dst, dst_name, &overwrite);
+    e = ms_resolve_copy_dest_cur(v, SLOT_VALID, SLOT_A_COUNT, dsp_p,
+                                 cur, src, src_name, &dst, dst_name,
+                                 &overwrite);
     if (e == MS_INVALID && !src_name[0]) {
         printf("Destination name required\n");
         return;
@@ -487,20 +501,18 @@ static void verb_copy(void) {
     printf("1 file(s) copied\n");
 }
 
-static void verb_del(void) {
-    char line[25];
-    if (!read_arg_line("DEL file: ", line, sizeof line)) return;
-    if (!line[0]) return;
+static void verb_del(const ms_cmd_t *cmd, int cur) {
     ms_view_t v[SLOT_TOTAL];
     build_views(v);
     ms_spec_t sp;
-    ms_err_t e = ms_parse_spec(line, &sp);
+    if (!parse_arg_spec(cmd->arg1, &sp)) return;
+    ms_err_t e = ms_write_guard(&sp, cur);
     if (e != MS_OK) {
         printf("%s\n", ms_err_msg(e));
         return;
     }
     uint32_t slot;
-    e = ms_resolve_read(v, SLOT_VALID, SLOT_A_COUNT, &sp, &slot);
+    e = ms_resolve_read_cur(v, SLOT_VALID, SLOT_A_COUNT, &sp, cur, &slot);
     if (e != MS_OK) {
         printf("%s\n", ms_err_msg(e));
         return;
@@ -516,30 +528,21 @@ static void verb_del(void) {
     printf("1 file(s) deleted\n");
 }
 
-static void verb_ren(void) {
-    char line[25];
-    if (!read_arg_line("REN old name: ", line, sizeof line)) return;
-    if (!line[0]) return;
+static void verb_ren(const ms_cmd_t *cmd, int cur) {
     ms_view_t v[SLOT_TOTAL];
     build_views(v);
     ms_spec_t sp;
-    ms_err_t e = ms_parse_spec(line, &sp);
-    if (e != MS_OK) {
-        printf("%s\n", ms_err_msg(e));
-        return;
-    }
+    if (!parse_arg_spec(cmd->arg1, &sp)) return;
     uint32_t slot;
-    e = ms_resolve_ren_target(v, SLOT_VALID, SLOT_A_COUNT, &sp, &slot);
+    ms_err_t e = ms_resolve_ren_target_cur(v, SLOT_VALID, SLOT_A_COUNT,
+                                           &sp, cur, &slot);
     if (e != MS_OK) {
         printf("%s\n", ms_err_msg(e));
         return;
     }
-    char nline[25];
-    if (!read_arg_line("new name: ", nline, sizeof nline)) return;
-    if (!nline[0]) return;
     ms_spec_t nsp;
-    e = ms_parse_spec(nline, &nsp);
-    if (e != MS_OK || nsp.has_slot || nsp.drive_only) {
+    if (!parse_arg_spec(cmd->arg2, &nsp)) return;
+    if (nsp.has_slot || nsp.drive_only) {
         printf("%s\n", ms_err_msg(MS_INVALID));
         return;
     }
@@ -558,20 +561,14 @@ static void verb_ren(void) {
     printf("1 file(s) renamed\n");
 }
 
-static void verb_type(void) {
-    char line[25];
-    if (!read_arg_line("TYPE file: ", line, sizeof line)) return;
-    if (!line[0]) return;
+static void verb_type(const ms_cmd_t *cmd, int cur) {
     ms_view_t v[SLOT_TOTAL];
     build_views(v);
     ms_spec_t sp;
-    ms_err_t e = ms_parse_spec(line, &sp);
-    if (e != MS_OK) {
-        printf("%s\n", ms_err_msg(e));
-        return;
-    }
+    if (!parse_arg_spec(cmd->arg1, &sp)) return;
     uint32_t slot;
-    e = ms_resolve_read(v, SLOT_VALID, SLOT_A_COUNT, &sp, &slot);
+    ms_err_t e = ms_resolve_read_cur(v, SLOT_VALID, SLOT_A_COUNT,
+                                     &sp, cur, &slot);
     if (e != MS_OK) {
         printf("%s\n", ms_err_msg(e));
         return;
@@ -597,11 +594,19 @@ static void verb_type(void) {
 }
 
 static void print_help(void) {
-    printf("[1] EhBASIC  [2] MS-BASIC 68K R2.8-64KB  [T] transfer to A:\n");
-    printf("[D] DIR [file]   [C] COPY src [dst]  [E] DEL file\n");
-    printf("[R] REN old new  [Y] TYPE file       [L] DIR (alias)\n");
-    printf("Names: NAME, A:NAME, B:NAME, slot number. "
-           "Bare names read A: then B:.\n");
+    printf("DIR [A:|B:|file]    list files (current drive by default)\n");
+    printf("COPY src [dst]      copy a file to A: (dst omitted = same name)\n");
+    printf("DEL file            delete an A: file\n");
+    printf("REN old new         rename an A: file\n");
+    printf("TYPE file           display a file\n");
+    printf("BASIC               start MS-BASIC 68K R2.8-64KB\n");
+    printf("EHBASIC             start EhBASIC\n");
+    printf("TRANSFER [slot]     receive a payload into an A: slot (0-3)\n");
+    printf("A: / B:             switch the current drive\n");
+    printf("HELP                this list\n");
+    printf("Names: NAME, A:NAME, B:NAME, slot number. Bare names read\n");
+    printf("the current drive first, then the other drive. Writes go\n");
+    printf("to A: only; a bare write name at B> is a write-protect error.\n");
 }
 
 /* Read one line (CR/LF terminated, CR skipped).  Returns false
@@ -662,16 +667,8 @@ static uint32_t uu_decode_line(const char *line, uint8_t *out, uint32_t want) {
     return n;
 }
 
-static void transfer_menu(void) {
-    printf("\nTransfer into A: slot (0-3, ESC = abort): ");
-    int k = wait_key();
-    if (k < '0' || k > '3') {
-        printf("aborted\n");
-        return;
-    }
-    uint32_t slot = (uint32_t)(k - '0');
-    printf("%u\nSend payload now (header + uuencode; 30s silence aborts):\n",
-           (unsigned)slot);
+static void transfer_to(uint32_t slot) {
+    printf("Send payload now (header + uuencode; 30s silence aborts):\n");
 
     char line[128];
     /* Header: skip ';' comment lines, then "<count> <sumhex> [name]". */
@@ -760,6 +757,30 @@ static void transfer_menu(void) {
            (unsigned long)got, sum);
 }
 
+/* TRANSFER [slot]: receive a payload into an A: slot.
+ * Without an argument the slot is prompted for, as the old
+ * T key did. */
+static void verb_transfer(const ms_cmd_t *cmd) {
+    uint32_t slot;
+    if (cmd->nargs >= 1) {
+        if (cmd->arg1[0] < '0' || cmd->arg1[0] > '3' || cmd->arg1[1]) {
+            printf("Invalid slot (0-3)\n");
+            return;
+        }
+        slot = (uint32_t)(cmd->arg1[0] - '0');
+    } else {
+        printf("Transfer into A: slot (0-3, ESC = abort): ");
+        int k = wait_key();
+        if (k < '0' || k > '3') {
+            printf("aborted\n");
+            return;
+        }
+        slot = (uint32_t)(k - '0');
+        printf("%u\n", (unsigned)slot);
+    }
+    transfer_to(slot);
+}
+
 static char uu_enc(int v) {
     return v == 0 ? '`' : (char)(v + 32);
 }
@@ -788,14 +809,15 @@ static void dump_slot(uint32_t s) {
 }
 
 /* Post-halt menu (after Ctrl-\): dump A: slots for PC-side
- * verification, list slots, or reboot into the boot menu. */
+ * verification, list slots, or soft-return to the shell
+ * prompt (current drive resets to A:). */
 static void halt_menu(void) {
-    printf("\nHalted. [0-3] dump A: slot  [L] list slots  [R] reboot\n");
+    printf("\nHalted. [0-3] dump A: slot  [L] list slots  [R] return to shell\n");
     while (true) {
         int k = wait_key();
         if (k >= '0' && k <= '3') {
             dump_slot((uint32_t)(k - '0'));
-            printf("[0-3] dump  [L] list  [R] reboot\n");
+            printf("[0-3] dump  [L] list  [R] return to shell\n");
         } else if (k == 'l' || k == 'L') {
             print_dir_all();
         } else if (k == 'r' || k == 'R') {
@@ -805,7 +827,7 @@ static void halt_menu(void) {
              * board looks dead (2026-12-11 smoke).  Returning
              * to main's session loop keeps USB alive and
              * preserves A: slot contents. */
-            printf("Returning to boot menu..\n");
+            printf("Returning to shell..\n");
             return;
         }
     }
@@ -894,47 +916,73 @@ int main() {
         // No slot listing at startup (Kyo, 2026-12-11);
         // the L key still lists on demand.
 
-        // デュアルブート選択: '1' EhBASIC / '2' MS-BASIC 68K R2.8-64KB。
-        // 'T' で A: スロットへの転送。0.05 でミニシェル動詞
-        // (D/C/E/R/Y/?、L は DIR の別名) を追加。
-        // (0.03 の「その他のキー = EhBASIC」は廃止)
+        // DOS プロンプト (A> / B>) のミニシェル。BASIC /
+        // EHBASIC 動詞で起動し、ファイル管理動詞は RESET
+        // 保持のまま core0 で実行する。ソフト復帰 (停止
+        // メニュー R) ではカレントドライブは A: に戻る。
         bool use_msbasic = false;
         bool chosen = false;
-        bool show_menu = true;
+        int cur_drive = 1;
         while (!chosen) {
-            if (show_menu) {
-                printf("Select BASIC: [1] EhBASIC  "
-                       "[2] MS-BASIC 68K R2.8-64KB  [T] transfer to A:\n");
-                printf("Files: [D] DIR  [C] COPY  [E] DEL  [R] REN  "
-                       "[Y] TYPE  [?] help\n");
+            char line[49];
+            if (!read_cmd_line(cur_drive == 2 ? "B>" : "A>",
+                               line, sizeof line)) {
+                continue;   /* ESC / Ctrl-C: reprompt */
             }
-            show_menu = true;
-            int sel = wait_key();
-            if (sel == '\r' || sel == '\n') {
-                show_menu = false;   /* stray line ending: no reprint */
-            } else if (sel == '1') {
-                use_msbasic = false;
-                chosen = true;
-            } else if (sel == '2') {
+            ms_cmd_t cmd;
+            ms_parse_cmd(line, &cmd);
+            if (cmd.arg_too_long) {
+                printf("%s\n", ms_err_msg(MS_INVALID));
+                continue;
+            }
+            switch (cmd.verb) {
+            case MS_V_NONE:
+                break;
+            case MS_V_DRIVESW:
+                cur_drive = cmd.drive;
+                break;
+            case MS_V_DIR:
+                if (cmd.nargs > 1) printf("Too many parameters\n");
+                else verb_dir(&cmd, cur_drive);
+                break;
+            case MS_V_COPY:
+                if (cmd.nargs < 1) printf("Required parameter missing\n");
+                else if (cmd.nargs > 2) printf("Too many parameters\n");
+                else verb_copy(&cmd, cur_drive);
+                break;
+            case MS_V_DEL:
+                if (cmd.nargs < 1) printf("Required parameter missing\n");
+                else if (cmd.nargs > 1) printf("Too many parameters\n");
+                else verb_del(&cmd, cur_drive);
+                break;
+            case MS_V_REN:
+                if (cmd.nargs < 2) printf("Required parameter missing\n");
+                else if (cmd.nargs > 2) printf("Too many parameters\n");
+                else verb_ren(&cmd, cur_drive);
+                break;
+            case MS_V_TYPE:
+                if (cmd.nargs < 1) printf("Required parameter missing\n");
+                else if (cmd.nargs > 1) printf("Too many parameters\n");
+                else verb_type(&cmd, cur_drive);
+                break;
+            case MS_V_HELP:
+                print_help();
+                break;
+            case MS_V_BASIC:
                 use_msbasic = true;
                 chosen = true;
-            } else if (sel == 't' || sel == 'T') {
-                transfer_menu();
-            } else if (sel == 'd' || sel == 'D' ||
-                       sel == 'l' || sel == 'L') {
-                verb_dir();
-            } else if (sel == 'c' || sel == 'C') {
-                verb_copy();
-            } else if (sel == 'e' || sel == 'E') {
-                verb_del();
-            } else if (sel == 'r' || sel == 'R') {
-                verb_ren();
-            } else if (sel == 'y' || sel == 'Y') {
-                verb_type();
-            } else if (sel == '?') {
-                print_help();
-            } else {
+                break;
+            case MS_V_EHBASIC:
+                use_msbasic = false;
+                chosen = true;
+                break;
+            case MS_V_TRANSFER:
+                if (cmd.nargs > 1) printf("Too many parameters\n");
+                else verb_transfer(&cmd);
+                break;
+            default:
                 printf("Bad command or file name\n");
+                break;
             }
         }
         // Start CLK via PWM on GP29 (自動計算で周波数設定)

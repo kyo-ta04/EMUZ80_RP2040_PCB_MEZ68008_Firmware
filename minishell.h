@@ -1,22 +1,28 @@
 /*
  * minishell.h - MEZ68008 mini-shell (DOS-face subset) pure part.
  *
- * Spec parsing, name resolution and DIR row formatting for the
- * 0.05 boot-menu file verbs (DIR / COPY / DEL / REN / TYPE).
- * SDK-free and I/O-free (EMUC shell_core.h style): the slot
- * table arrives as ms_view_t rows built by the caller, so
+ * Command-line parsing, spec parsing, name resolution and DIR
+ * row formatting for the 0.05 DOS-style shell prompt (A> / B>):
+ * DIR / COPY / DEL / REN / TYPE / HELP / BASIC / EHBASIC /
+ * TRANSFER, plus the A: / B: drive switch.  SDK-free and
+ * I/O-free (EMUC shell_core.h style): the slot table arrives
+ * as ms_view_t rows built by the caller, so
  * tools/minishell_host_test.c can test the semantics with gcc.
  * The .c side owns the line reader, confirmations, printing
  * and the slotdev mutation helpers.
  *
  * Semantics mirror the BASIC file face (70-ext1-drive.asm /
- * 70-ext1-direct.asm FILESH):
- *   - bare-name reads search A: first, then fall back to B:
- *   - writes land on A: only; B: is read-only
+ * 70-ext1-direct.asm FILESH), extended with a current drive:
+ *   - bare-name reads search the current drive first, then
+ *     fall back to the other drive (A->B at A>, B->A at B>)
+ *   - writes land on A: only; B: is read-only.  A bare write
+ *     name at B> is a write-protect error; explicit A: forms
+ *     and numeric A: slots always work
  *   - a name must not duplicate another A: slot (FSP_DUP)
  *   - DIR rows are byte-identical to BASIC FILES rows
  *     (name 17, length width 7, RW, sum, slot %2d last;
- *     length-0 rows blank-pad the sum field)
+ *     length-0 rows blank-pad the sum field); DIR lists the
+ *     current drive (DIR A: / DIR B: override)
  * Subset divergences (recon rulings): no wildcards, no SLOTn
  * input form (numeric slot only), no RUN verb.
  */
@@ -38,7 +44,8 @@ typedef enum {
     MS_DUPLICATE,
     MS_NO_FREE,
     MS_SELF_COPY,
-    MS_TOO_BIG
+    MS_TOO_BIG,
+    MS_WRITE_PROTECT
 } ms_err_t;
 
 /* One slot as the shell sees it.  name is "" (name_len 0) for
@@ -128,6 +135,119 @@ static inline ms_err_t ms_parse_spec(const char *s, ms_spec_t *sp) {
     return MS_OK;
 }
 
+/* ---- command-line parsing (A> / B> prompt face) ---- */
+
+typedef enum {
+    MS_V_NONE = 0,      /* empty line: reprompt */
+    MS_V_DIR,
+    MS_V_COPY,
+    MS_V_DEL,
+    MS_V_REN,
+    MS_V_TYPE,
+    MS_V_HELP,
+    MS_V_BASIC,         /* launch MS-BASIC 68K R2.8-64KB */
+    MS_V_EHBASIC,       /* launch EhBASIC */
+    MS_V_TRANSFER,      /* payload receive into an A: slot */
+    MS_V_DRIVESW,       /* "A:" / "B:" alone: switch drive */
+    MS_V_UNKNOWN
+} ms_verb_t;
+
+#define MS_ARG_MAX 24u  /* drive prefix + 16-char name + slack */
+
+typedef struct {
+    ms_verb_t verb;
+    int drive;                  /* DRIVESW target: 1 = A, 2 = B */
+    int nargs;                  /* argument tokens seen (0..) */
+    bool arg_too_long;          /* an argument exceeded MS_ARG_MAX */
+    char arg1[MS_ARG_MAX + 1];
+    char arg2[MS_ARG_MAX + 1];
+} ms_cmd_t;
+
+static inline bool ms_tok_eq(const char *tok, uint32_t len,
+                             const char *word) {
+    uint32_t i = 0;
+    while (word[i]) {
+        if (i >= len || ms_up(tok[i]) != word[i]) return false;
+        i++;
+    }
+    return i == len;
+}
+
+/* Parse one command line.  Tokens split on spaces/tabs; the
+ * verb match is case-insensitive; argument tokens are copied
+ * raw (spec validation happens in ms_parse_spec).  A line
+ * that is exactly "A:" or "B:" (either case) is a drive
+ * switch.  "?" is HELP.  nargs counts every argument token
+ * so the caller can reject extras ("Too many parameters"). */
+static inline void ms_parse_cmd(const char *line, ms_cmd_t *cmd) {
+    memset(cmd, 0, sizeof *cmd);
+    cmd->verb = MS_V_NONE;
+    if (!line) return;
+
+    const char *p = line;
+    while (*p == ' ' || *p == '\t') p++;
+    if (!*p) return;
+
+    const char *tok = p;
+    while (*p && *p != ' ' && *p != '\t') p++;
+    uint32_t tlen = (uint32_t)(p - tok);
+
+    if (tlen == 2 && tok[1] == ':' &&
+        (ms_up(tok[0]) == 'A' || ms_up(tok[0]) == 'B')) {
+        /* Drive switch only when nothing follows. */
+        const char *q = p;
+        while (*q == ' ' || *q == '\t') q++;
+        if (!*q) {
+            cmd->verb = MS_V_DRIVESW;
+            cmd->drive = (ms_up(tok[0]) == 'A') ? 1 : 2;
+            return;
+        }
+    }
+
+    if (ms_tok_eq(tok, tlen, "DIR")) cmd->verb = MS_V_DIR;
+    else if (ms_tok_eq(tok, tlen, "COPY")) cmd->verb = MS_V_COPY;
+    else if (ms_tok_eq(tok, tlen, "DEL")) cmd->verb = MS_V_DEL;
+    else if (ms_tok_eq(tok, tlen, "REN")) cmd->verb = MS_V_REN;
+    else if (ms_tok_eq(tok, tlen, "TYPE")) cmd->verb = MS_V_TYPE;
+    else if (ms_tok_eq(tok, tlen, "HELP") || ms_tok_eq(tok, tlen, "?"))
+        cmd->verb = MS_V_HELP;
+    else if (ms_tok_eq(tok, tlen, "BASIC")) cmd->verb = MS_V_BASIC;
+    else if (ms_tok_eq(tok, tlen, "EHBASIC")) cmd->verb = MS_V_EHBASIC;
+    else if (ms_tok_eq(tok, tlen, "TRANSFER")) cmd->verb = MS_V_TRANSFER;
+    else cmd->verb = MS_V_UNKNOWN;
+
+    while (*p) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        tok = p;
+        while (*p && *p != ' ' && *p != '\t') p++;
+        tlen = (uint32_t)(p - tok);
+        cmd->nargs++;
+        char *dst = (cmd->nargs == 1) ? cmd->arg1
+                  : (cmd->nargs == 2) ? cmd->arg2 : NULL;
+        if (tlen > MS_ARG_MAX) cmd->arg_too_long = true;
+        if (dst) {
+            uint32_t n = tlen > MS_ARG_MAX ? MS_ARG_MAX : tlen;
+            memcpy(dst, tok, n);
+            dst[n] = '\0';
+        }
+    }
+}
+
+/* DIR slot range for one drive: A: -> [0, acount),
+ * B: -> [acount, nvalid). */
+static inline void ms_dir_range(int drive, uint32_t acount,
+                                uint32_t nvalid,
+                                uint32_t *lo, uint32_t *hi) {
+    if (drive == 2) {
+        *lo = acount;
+        *hi = nvalid;
+    } else {
+        *lo = 0;
+        *hi = acount;
+    }
+}
+
 static inline bool ms_slot_present(const ms_view_t *v) {
     return v->name_len > 0 || v->len > 0;
 }
@@ -146,14 +266,18 @@ static inline int32_t ms_find_name(const ms_view_t *v, uint32_t lo,
     return -1;
 }
 
-/* Read resolution (TYPE, COPY source, DEL, REN target base):
- * bare names search A: then fall back to B:; explicit drives
+/* Read resolution (TYPE, COPY source, DEL, REN target base)
+ * with a current drive: bare names search the current drive
+ * first, then fall back to the other drive; explicit drives
  * stay in their band.  Slot forms must name a present slot;
  * "n:NAME" also requires the name to match.  drive_only is
- * not a file spec here. */
-static inline ms_err_t ms_resolve_read(const ms_view_t *v, uint32_t nvalid,
-                                       uint32_t acount, const ms_spec_t *sp,
-                                       uint32_t *slot_out) {
+ * not a file spec here.  cur is 1 (A) or 2 (B). */
+static inline ms_err_t ms_resolve_read_cur(const ms_view_t *v,
+                                           uint32_t nvalid,
+                                           uint32_t acount,
+                                           const ms_spec_t *sp,
+                                           int cur,
+                                           uint32_t *slot_out) {
     if (sp->drive_only) return MS_INVALID;
     if (sp->has_slot) {
         if (sp->slot >= nvalid) return MS_NOT_FOUND;
@@ -169,12 +293,33 @@ static inline ms_err_t ms_resolve_read(const ms_view_t *v, uint32_t nvalid,
         s = ms_find_name(v, acount, nvalid, sp->name);
     } else if (sp->drive == 1) {
         s = ms_find_name(v, 0, acount, sp->name);
+    } else if (cur == 2) {
+        s = ms_find_name(v, acount, nvalid, sp->name);
+        if (s < 0) s = ms_find_name(v, 0, acount, sp->name);
     } else {
         s = ms_find_name(v, 0, acount, sp->name);
         if (s < 0) s = ms_find_name(v, acount, nvalid, sp->name);
     }
     if (s < 0) return MS_NOT_FOUND;
     *slot_out = (uint32_t)s;
+    return MS_OK;
+}
+
+/* Current-drive-A form (the pre-prompt-face rule). */
+static inline ms_err_t ms_resolve_read(const ms_view_t *v, uint32_t nvalid,
+                                       uint32_t acount, const ms_spec_t *sp,
+                                       uint32_t *slot_out) {
+    return ms_resolve_read_cur(v, nvalid, acount, sp, 1, slot_out);
+}
+
+/* Bare-write guard: a bare write name (no drive prefix, no
+ * slot form) is allowed only at A>; at B> it is a
+ * write-protect error.  Explicit A:/B: and numeric forms
+ * pass the guard (their own band rules apply downstream). */
+static inline ms_err_t ms_write_guard(const ms_spec_t *sp, int cur) {
+    if (sp->drive == 0 && !sp->has_slot && !sp->drive_only && cur == 2) {
+        return MS_WRITE_PROTECT;
+    }
     return MS_OK;
 }
 
@@ -197,23 +342,34 @@ static inline bool ms_name_taken_a(const ms_view_t *v, uint32_t acount,
     return false;
 }
 
-/* COPY destination resolution.  dst_sp may be NULL (omitted):
- * the source name is used.  On MS_OK, *slot_out is the A:
- * destination slot, dst_name (MS_NAME_MAX+1) the name to
- * register, and *overwrite says the slot already holds a
- * file (caller confirms).  src_slot/src_name describe the
- * already-resolved source. */
-static inline ms_err_t ms_resolve_copy_dest(const ms_view_t *v,
-                                            uint32_t nvalid, uint32_t acount,
-                                            const ms_spec_t *dst_sp,
-                                            uint32_t src_slot,
-                                            const char *src_name,
-                                            uint32_t *slot_out,
-                                            char *dst_name,
-                                            bool *overwrite) {
+/* COPY destination resolution with a current drive.
+ * dst_sp may be NULL (omitted): the source name is used and
+ * the copy lands on A: at either prompt (the B> COPY src
+ * idiom).  A bare destination name at B> is a write-protect
+ * error; explicit A: forms and numeric A: slots always
+ * work.  On MS_OK, *slot_out is the A: destination slot,
+ * dst_name (MS_NAME_MAX+1) the name to register, and
+ * *overwrite says the slot already holds a file (caller
+ * confirms).  src_slot/src_name describe the resolved
+ * source. */
+static inline ms_err_t ms_resolve_copy_dest_cur(const ms_view_t *v,
+                                                uint32_t nvalid,
+                                                uint32_t acount,
+                                                const ms_spec_t *dst_sp,
+                                                int cur,
+                                                uint32_t src_slot,
+                                                const char *src_name,
+                                                uint32_t *slot_out,
+                                                char *dst_name,
+                                                bool *overwrite) {
     (void)nvalid;
     char want[MS_NAME_MAX + 1];
     int32_t dst = -1;
+
+    if (dst_sp) {
+        ms_err_t g = ms_write_guard(dst_sp, cur);
+        if (g != MS_OK) return g;
+    }
 
     if (!dst_sp || dst_sp->drive_only) {
         if (dst_sp && dst_sp->drive == 2) return MS_ACCESS_DENIED;
@@ -250,15 +406,37 @@ static inline ms_err_t ms_resolve_copy_dest(const ms_view_t *v,
     return MS_OK;
 }
 
-/* REN target resolution: A: only.  A bare name found only on
- * B: (or an explicit B: / B-band numeric) is ACCESS_DENIED,
- * mirroring BASIC KILL's band ?FC.  Numeric A: slots resolve
- * even when unnamed+empty (naming an empty slot is allowed). */
-static inline ms_err_t ms_resolve_ren_target(const ms_view_t *v,
-                                             uint32_t nvalid, uint32_t acount,
-                                             const ms_spec_t *sp,
-                                             uint32_t *slot_out) {
+/* Current-drive-A form. */
+static inline ms_err_t ms_resolve_copy_dest(const ms_view_t *v,
+                                            uint32_t nvalid, uint32_t acount,
+                                            const ms_spec_t *dst_sp,
+                                            uint32_t src_slot,
+                                            const char *src_name,
+                                            uint32_t *slot_out,
+                                            char *dst_name,
+                                            bool *overwrite) {
+    return ms_resolve_copy_dest_cur(v, nvalid, acount, dst_sp, 1,
+                                    src_slot, src_name,
+                                    slot_out, dst_name, overwrite);
+}
+
+/* REN target resolution: A: only.  A bare target name at B>
+ * is a write-protect error (bare writes need A>).  A bare
+ * name found only on B: (or an explicit B: / B-band numeric)
+ * is ACCESS_DENIED, mirroring BASIC KILL's band ?FC.
+ * Numeric A: slots resolve even when unnamed+empty (naming
+ * an empty slot is allowed). */
+static inline ms_err_t ms_resolve_ren_target_cur(const ms_view_t *v,
+                                                 uint32_t nvalid,
+                                                 uint32_t acount,
+                                                 const ms_spec_t *sp,
+                                                 int cur,
+                                                 uint32_t *slot_out) {
     if (sp->drive_only) return MS_INVALID;
+    {
+        ms_err_t g = ms_write_guard(sp, cur);
+        if (g != MS_OK) return g;
+    }
     if (sp->has_slot) {
         if (sp->slot >= nvalid) return MS_NOT_FOUND;
         if (sp->slot >= acount) return MS_ACCESS_DENIED;
@@ -280,6 +458,14 @@ static inline ms_err_t ms_resolve_ren_target(const ms_view_t *v,
         return MS_ACCESS_DENIED;    /* exists, but read-only */
     }
     return MS_NOT_FOUND;
+}
+
+/* Current-drive-A form. */
+static inline ms_err_t ms_resolve_ren_target(const ms_view_t *v,
+                                             uint32_t nvalid, uint32_t acount,
+                                             const ms_spec_t *sp,
+                                             uint32_t *slot_out) {
+    return ms_resolve_ren_target_cur(v, nvalid, acount, sp, 1, slot_out);
 }
 
 /* DIR visibility, FILES' rule: named slots always show;

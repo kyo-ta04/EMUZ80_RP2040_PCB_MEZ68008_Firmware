@@ -227,6 +227,128 @@ int main(void) {
           strcmp(row, "MIDSOAK.BAS         2294 R- 815D  5") == 0,
           "dir row 4-digit length");
 
+    /* --- command-line parsing (A> / B> face) --- */
+    ms_cmd_t cmd;
+    ms_parse_cmd("DIR", &cmd);
+    CHECK(cmd.verb == MS_V_DIR && cmd.nargs == 0, "cmd DIR bare");
+    ms_parse_cmd("dir B:", &cmd);
+    CHECK(cmd.verb == MS_V_DIR && cmd.nargs == 1 &&
+          strcmp(cmd.arg1, "B:") == 0, "cmd dir lowercase + arg");
+    ms_parse_cmd("  COPY  B:ASCIIART.BAS   A:ART.BAS ", &cmd);
+    CHECK(cmd.verb == MS_V_COPY && cmd.nargs == 2 &&
+          strcmp(cmd.arg1, "B:ASCIIART.BAS") == 0 &&
+          strcmp(cmd.arg2, "A:ART.BAS") == 0, "cmd COPY two args, spaces");
+    ms_parse_cmd("COPY a b c", &cmd);
+    CHECK(cmd.verb == MS_V_COPY && cmd.nargs == 3, "cmd nargs counts extras");
+    ms_parse_cmd("B:", &cmd);
+    CHECK(cmd.verb == MS_V_DRIVESW && cmd.drive == 2, "cmd drive switch B:");
+    ms_parse_cmd("a:", &cmd);
+    CHECK(cmd.verb == MS_V_DRIVESW && cmd.drive == 1, "cmd drive switch a:");
+    ms_parse_cmd("B:FOO", &cmd);
+    CHECK(cmd.verb == MS_V_UNKNOWN, "cmd B:FOO is not a drive switch");
+    ms_parse_cmd("B: FOO", &cmd);
+    CHECK(cmd.verb == MS_V_UNKNOWN, "cmd B: with arg is not a drive switch");
+    ms_parse_cmd("?", &cmd);
+    CHECK(cmd.verb == MS_V_HELP, "cmd ? is HELP");
+    ms_parse_cmd("basic", &cmd);
+    CHECK(cmd.verb == MS_V_BASIC, "cmd BASIC lowercase");
+    ms_parse_cmd("EHBASIC", &cmd);
+    CHECK(cmd.verb == MS_V_EHBASIC, "cmd EHBASIC");
+    ms_parse_cmd("TRANSFER 2", &cmd);
+    CHECK(cmd.verb == MS_V_TRANSFER && cmd.nargs == 1 &&
+          strcmp(cmd.arg1, "2") == 0, "cmd TRANSFER slot arg");
+    ms_parse_cmd("TRANSFER", &cmd);
+    CHECK(cmd.verb == MS_V_TRANSFER && cmd.nargs == 0, "cmd TRANSFER bare");
+    ms_parse_cmd("", &cmd);
+    CHECK(cmd.verb == MS_V_NONE, "cmd empty line");
+    ms_parse_cmd("   ", &cmd);
+    CHECK(cmd.verb == MS_V_NONE, "cmd spaces only");
+    ms_parse_cmd("FOO", &cmd);
+    CHECK(cmd.verb == MS_V_UNKNOWN, "cmd unknown verb");
+    ms_parse_cmd("DIRX", &cmd);
+    CHECK(cmd.verb == MS_V_UNKNOWN, "cmd DIRX unknown (no prefix match)");
+    ms_parse_cmd("TYPE\tART.BAS", &cmd);
+    CHECK(cmd.verb == MS_V_TYPE && cmd.nargs == 1, "cmd tab separator");
+    ms_parse_cmd("COPY 1234567890123456789012345", &cmd);
+    CHECK(cmd.arg_too_long, "cmd overlong arg flagged");
+
+    /* --- current-drive read resolution --- */
+    {
+        ms_spec_t s2;
+        /* B> bare read: B: first. */
+        CHECK(parse("ASCIIART.BAS", &s2) == MS_OK &&
+              ms_resolve_read_cur(V, NV, AC, &s2, 2, &slot) == MS_OK &&
+              slot == 4, "cur B bare read finds B:");
+        /* B> bare read falls back to A:. */
+        CHECK(parse("ART.BAS", &s2) == MS_OK &&
+              ms_resolve_read_cur(V, NV, AC, &s2, 2, &slot) == MS_OK &&
+              slot == 0, "cur B bare read falls back to A:");
+        /* Shadow: name on both drives; current drive wins. */
+        V[1].name = "ASCIIART.BAS"; V[1].name_len = 12; V[1].len = 10;
+        CHECK(parse("ASCIIART.BAS", &s2) == MS_OK &&
+              ms_resolve_read_cur(V, NV, AC, &s2, 2, &slot) == MS_OK &&
+              slot == 4, "cur B shadow: B: wins");
+        CHECK(parse("ASCIIART.BAS", &s2) == MS_OK &&
+              ms_resolve_read_cur(V, NV, AC, &s2, 1, &slot) == MS_OK &&
+              slot == 1, "cur A shadow: A: wins");
+        V[1].name = ""; V[1].name_len = 0; V[1].len = 0;
+        /* Explicit drive ignores current drive. */
+        CHECK(parse("A:ART.BAS", &s2) == MS_OK &&
+              ms_resolve_read_cur(V, NV, AC, &s2, 2, &slot) == MS_OK &&
+              slot == 0, "cur B explicit A: still A:");
+    }
+
+    /* --- write guard / write-protect at B> --- */
+    {
+        ms_spec_t s2;
+        CHECK(parse("X.BAS", &s2) == MS_OK &&
+              ms_write_guard(&s2, 2) == MS_WRITE_PROTECT,
+              "guard: bare write at B> protected");
+        CHECK(parse("X.BAS", &s2) == MS_OK &&
+              ms_write_guard(&s2, 1) == MS_OK,
+              "guard: bare write at A> ok");
+        CHECK(parse("A:X.BAS", &s2) == MS_OK &&
+              ms_write_guard(&s2, 2) == MS_OK,
+              "guard: explicit A: at B> ok");
+        CHECK(parse("1", &s2) == MS_OK &&
+              ms_write_guard(&s2, 2) == MS_OK,
+              "guard: numeric slot at B> ok");
+        /* COPY dest at B>: bare name protected, omitted ok,
+         * explicit A: ok. */
+        CHECK(parse("NEW.BAS", &s2) == MS_OK &&
+              ms_resolve_copy_dest_cur(V, NV, AC, &s2, 2, 4,
+                                       "ASCIIART.BAS", &slot, dname, &ow) ==
+                  MS_WRITE_PROTECT,
+              "copy bare dest at B> protected");
+        CHECK(ms_resolve_copy_dest_cur(V, NV, AC, NULL, 2, 4,
+                                       "ASCIIART.BAS", &slot, dname, &ow) ==
+                  MS_OK && slot == 1,
+              "copy omitted dest at B> allocates A:");
+        CHECK(parse("A:NEW.BAS", &s2) == MS_OK &&
+              ms_resolve_copy_dest_cur(V, NV, AC, &s2, 2, 4,
+                                       "ASCIIART.BAS", &slot, dname, &ow) ==
+                  MS_OK,
+              "copy explicit A: dest at B> ok");
+        /* REN target at B>: bare protected, explicit A: ok. */
+        CHECK(parse("ART.BAS", &s2) == MS_OK &&
+              ms_resolve_ren_target_cur(V, NV, AC, &s2, 2, &slot) ==
+                  MS_WRITE_PROTECT,
+              "ren bare target at B> protected");
+        CHECK(parse("A:ART.BAS", &s2) == MS_OK &&
+              ms_resolve_ren_target_cur(V, NV, AC, &s2, 2, &slot) ==
+                  MS_OK && slot == 0,
+              "ren explicit A: target at B> ok");
+    }
+
+    /* --- DIR range per drive --- */
+    {
+        uint32_t lo, hi;
+        ms_dir_range(1, AC, NV, &lo, &hi);
+        CHECK(lo == 0 && hi == AC, "dir range A:");
+        ms_dir_range(2, AC, NV, &lo, &hi);
+        CHECK(lo == AC && hi == NV, "dir range B:");
+    }
+
     printf(fails ? "RESULT: %d FAIL\n" : "RESULT: ALL PASS\n", fails);
     return fails ? 1 : 0;
 }
