@@ -105,9 +105,9 @@ int main(void) {
     CHECK(slotdev_read(0) == 'E', "slot1 RP persisted across select");
 
     /* --- invalid select: bit3, selection unchanged, CMD4 = 0 --- */
-    CHECK(FLASH_CATALOG_COUNT == 5 && SLOT_VALID == 9,
-          "catalog count 5, valid slots 0..8");
-    sel(9);  /* first invalid (VALID = 4 + 5 = 9) */
+    CHECK(FLASH_CATALOG_COUNT == 3 && SLOT_VALID == 7,
+          "catalog count 3, valid slots 0..6");
+    sel(7);  /* first invalid (VALID = 4 + 3 = 7) */
     CHECK((sta() & 0x08) != 0, "invalid select sets bit3");
     read_name(nm);
     CHECK(nstat() == 0 && nm[0] == '\0', "CMD4 under bit3 returns length 0 (ruling 7)");
@@ -137,36 +137,36 @@ int main(void) {
     got = (uint16_t)(slotdev_read(9) | (slotdev_read(10) << 8));
     CHECK(got == 0xD05D, "catalog CMD5 sum D05D");
 
-    /* --- B: baked-image entries (slots 7/8) --- */
-    sel(7);  /* EHBASIC.COM */
+    /* --- B: baked-image entries (slots 5/6) --- */
+    sel(5);  /* EHBASIC.COM */
     read_name(nm);
-    CHECK(strcmp(nm, "EHBASIC.COM") == 0, "slot7 name EHBASIC.COM");
+    CHECK(strcmp(nm, "EHBASIC.COM") == 0, "slot5 name EHBASIC.COM");
     len = slotdev_read(4) | (slotdev_read(5) << 8) | (slotdev_read(6) << 16);
-    CHECK(len == 16384, "slot7 LEN = 16384");
+    CHECK(len == 16384, "slot5 LEN = 16384");
     ncmd(5);
     got = (uint16_t)(slotdev_read(9) | (slotdev_read(10) << 8));
     CHECK(got == 0x090C && got == bsd(EhBASIC, 16384),
-          "slot7 CMD5 sum 090C");
+          "slot5 CMD5 sum 090C");
     cmd(1);
     n = read_all(buf, sizeof buf);
     CHECK(n == 64 && memcmp(buf, EhBASIC, 64) == 0,
-          "slot7 DATA matches EhBASIC array");
-    sel(8);  /* MSBASIC.COM */
+          "slot5 DATA matches EhBASIC array");
+    sel(6);  /* MSBASIC.COM */
     read_name(nm);
-    CHECK(strcmp(nm, "MSBASIC.COM") == 0, "slot8 name MSBASIC.COM");
+    CHECK(strcmp(nm, "MSBASIC.COM") == 0, "slot6 name MSBASIC.COM");
     len = slotdev_read(4) | (slotdev_read(5) << 8) | (slotdev_read(6) << 16);
-    CHECK(len == 29424, "slot8 LEN = 29424");
+    CHECK(len == 29424, "slot6 LEN = 29424");
     ncmd(5);
     got = (uint16_t)(slotdev_read(9) | (slotdev_read(10) << 8));
     CHECK(got == 0x334F && got == MSBASIC68K_BSD_SUM,
-          "slot8 CMD5 sum 334F");
+          "slot6 CMD5 sum 334F");
     cmd(1);
     n = read_all(buf, sizeof buf);
     CHECK(n == 64 && memcmp(buf, MSBASIC68K, 64) == 0 &&
           buf[0] == 0x00 && buf[1] == 0x01 && buf[6] == 0x0A &&
           buf[7] == 0x32,
-          "slot8 DATA matches MSBASIC68K header vectors");
-    CHECK(slotdev_copy_to_a(0, 8, NULL), "copy MSBASIC.COM B:->A: ok");
+          "slot6 DATA matches MSBASIC68K header vectors");
+    CHECK(slotdev_copy_to_a(0, 6, NULL), "copy MSBASIC.COM B:->A: ok");
     sel(0);
     len = slotdev_read(4) | (slotdev_read(5) << 8) | (slotdev_read(6) << 16);
     CHECK(len == 29424, "copy MSBASIC.COM LEN = 29424");
@@ -291,7 +291,7 @@ int main(void) {
           "data_ptr A: bytes");
     CHECK(slotdev_read(0) == ' ', "data_ptr leaves RP unmoved");
     tp = slotdev_data_ptr(6, &tlen);
-    CHECK(tp && tlen == 199, "data_ptr B: length");
+    CHECK(tp && tlen == 29424 && tp == MSBASIC68K, "data_ptr B: length");
     CHECK(slotdev_data_ptr(99, &tlen) == NULL, "data_ptr bad slot NULL");
 
     /* DEL path (clear_a): name resolution gone afterwards. */

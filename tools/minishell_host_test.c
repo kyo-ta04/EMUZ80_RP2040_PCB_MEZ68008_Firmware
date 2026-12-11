@@ -23,7 +23,7 @@ static int fails;
 } while (0)
 
 #define AC 4u   /* A: slots 0..3 */
-#define NV 9u   /* valid slots 0..8 (B: 4..8) */
+#define NV 7u   /* valid slots 0..6 (B: 4..6) */
 
 /* Fake slot table mirroring the shipped state plus test files:
  *   0 ART.BAS    314 RW D05D   (A: copy of the catalog file)
@@ -31,10 +31,8 @@ static int fails;
  *   2 (unnamed)  100 RW 1234   (SLOT2 row)
  *   3 EMPTY.BAS    0 RW        (named empty)
  *   4 ASCIIART.BAS 314 R- D05D
- *   5 MIDSOAK.BAS 2294 R- 815D
- *   6 S7PROBE.BAS 199 R- 7210
- *   7 EHBASIC.COM 16384 R- 090C
- *   8 MSBASIC.COM 29424 R- 334F
+ *   5 EHBASIC.COM 16384 R- 090C
+ *   6 MSBASIC.COM 29424 R- 334F
  */
 static ms_view_t V[NV] = {
     { "ART.BAS",      7,  314, 0xD05D, true  },
@@ -42,8 +40,6 @@ static ms_view_t V[NV] = {
     { "",             0,  100, 0x1234, true  },
     { "EMPTY.BAS",    9,    0, 0x0000, true  },
     { "ASCIIART.BAS", 12, 314, 0xD05D, false },
-    { "MIDSOAK.BAS",  11, 2294, 0x815D, false },
-    { "S7PROBE.BAS",  11, 199, 0x7210, false },
     { "EHBASIC.COM",  11, 16384, 0x090C, false },
     { "MSBASIC.COM",  11, 29424, 0x334F, false },
 };
@@ -101,17 +97,17 @@ int main(void) {
           "explicit A: does not fall back to B:");
     CHECK(resolve_read("NOSUCH.BAS", &slot) == MS_NOT_FOUND,
           "bare unknown not found");
-    CHECK(resolve_read("EHBASIC.COM", &slot) == MS_OK && slot == 7,
-          "bare read EHBASIC.COM slot 7");
-    CHECK(resolve_read("B:MSBASIC.COM", &slot) == MS_OK && slot == 8,
-          "explicit B:MSBASIC.COM slot 8");
+    CHECK(resolve_read("EHBASIC.COM", &slot) == MS_OK && slot == 5,
+          "bare read EHBASIC.COM slot 5");
+    CHECK(resolve_read("B:MSBASIC.COM", &slot) == MS_OK && slot == 6,
+          "explicit B:MSBASIC.COM slot 6");
     CHECK(resolve_read("0", &slot) == MS_OK && slot == 0,
           "numeric present slot");
     CHECK(resolve_read("1", &slot) == MS_NOT_FOUND,
           "numeric empty slot not found");
     CHECK(resolve_read("2", &slot) == MS_OK && slot == 2,
           "numeric unnamed nonempty slot");
-    CHECK(resolve_read("9", &slot) == MS_NOT_FOUND,
+    CHECK(resolve_read("7", &slot) == MS_NOT_FOUND,
           "numeric beyond catalog not found");
     CHECK(resolve_read("0:ART.BAS", &slot) == MS_OK && slot == 0,
           "slot:name match");
@@ -133,7 +129,7 @@ int main(void) {
           slot == 1 && strcmp(dname, "ASCIIART.BAS") == 0 && !ow,
           "copy dest omitted allocates same name");
     /* MSBASIC.COM source: omitted dest allocates same name. */
-    CHECK(ms_resolve_copy_dest(V, NV, AC, NULL, 8, "MSBASIC.COM",
+    CHECK(ms_resolve_copy_dest(V, NV, AC, NULL, 6, "MSBASIC.COM",
                                &slot, dname, &ow) == MS_OK &&
           slot == 1 && strcmp(dname, "MSBASIC.COM") == 0 && !ow,
           "copy MSBASIC.COM dest omitted allocates A:");
@@ -220,8 +216,8 @@ int main(void) {
     /* --- DIR visibility / free count --- */
     CHECK(ms_dir_visible(V, 0, AC) && !ms_dir_visible(V, 1, AC) &&
           ms_dir_visible(V, 2, AC) && ms_dir_visible(V, 3, AC) &&
-          ms_dir_visible(V, 4, AC) && ms_dir_visible(V, 7, AC) &&
-          ms_dir_visible(V, 8, AC), "dir visibility rules");
+          ms_dir_visible(V, 4, AC) && ms_dir_visible(V, 5, AC) &&
+          ms_dir_visible(V, 6, AC), "dir visibility rules");
     CHECK(ms_free_a_slots(V, AC) == 1, "free A: slots = 1");
 
     /* --- DIR rows, byte-exact vs BASIC FILES --- */
@@ -237,15 +233,17 @@ int main(void) {
     CHECK(ms_format_dir_row(row, sizeof row, V, 2) == 35 &&
           strcmp(row, "SLOT2                100 RW 1234  2") == 0,
           "dir row SLOTn");
+    V[5].len = 2294;
     CHECK(ms_format_dir_row(row, sizeof row, V, 5) == 35 &&
-          strcmp(row, "MIDSOAK.BAS         2294 R- 815D  5") == 0,
+          strcmp(row, "EHBASIC.COM         2294 R- 090C  5") == 0,
           "dir row 4-digit length");
-    CHECK(ms_format_dir_row(row, sizeof row, V, 7) == 35 &&
-          strcmp(row, "EHBASIC.COM        16384 R- 090C  7") == 0,
-          "dir row EHBASIC.COM slot 7");
-    CHECK(ms_format_dir_row(row, sizeof row, V, 8) == 35 &&
-          strcmp(row, "MSBASIC.COM        29424 R- 334F  8") == 0,
-          "dir row MSBASIC.COM slot 8");
+    V[5].len = 16384;
+    CHECK(ms_format_dir_row(row, sizeof row, V, 5) == 35 &&
+          strcmp(row, "EHBASIC.COM        16384 R- 090C  5") == 0,
+          "dir row EHBASIC.COM slot 5");
+    CHECK(ms_format_dir_row(row, sizeof row, V, 6) == 35 &&
+          strcmp(row, "MSBASIC.COM        29424 R- 334F  6") == 0,
+          "dir row MSBASIC.COM slot 6");
 
     /* --- command-line parsing (A> / B> face) --- */
     ms_cmd_t cmd;
@@ -377,17 +375,17 @@ int main(void) {
 
     /* --- COM launch by name (program resolution) --- */
     CHECK(ms_resolve_program(V, NV, AC, "MSBASIC", 1, &slot) == MS_OK &&
-          slot == 8, "prog bare MSBASIC -> B: slot 8");
+          slot == 6, "prog bare MSBASIC -> B: slot 6");
     CHECK(ms_resolve_program(V, NV, AC, "EHBASIC", 1, &slot) == MS_OK &&
-          slot == 7, "prog bare EHBASIC -> slot 7");
+          slot == 5, "prog bare EHBASIC -> slot 5");
     CHECK(ms_resolve_program(V, NV, AC, "B:MSBASIC", 1, &slot) == MS_OK &&
-          slot == 8, "prog B:MSBASIC -> slot 8");
+          slot == 6, "prog B:MSBASIC -> slot 6");
     CHECK(ms_resolve_program(V, NV, AC, "b:msbasic.com", 1, &slot) ==
-              MS_OK && slot == 8,
-          "prog b:msbasic.com lowercase + ext -> slot 8");
+              MS_OK && slot == 6,
+          "prog b:msbasic.com lowercase + ext -> slot 6");
     CHECK(ms_resolve_program(V, NV, AC, "MSBASIC.COM", 2, &slot) ==
-              MS_OK && slot == 8,
-          "prog MSBASIC.COM at B> -> slot 8");
+              MS_OK && slot == 6,
+          "prog MSBASIC.COM at B> -> slot 6");
     CHECK(ms_resolve_program(V, NV, AC, "A:MSBASIC", 1, &slot) ==
               MS_NOT_FOUND,
           "prog A:MSBASIC not on A: (explicit drive honored)");
@@ -412,7 +410,7 @@ int main(void) {
     CHECK(ms_resolve_program(V, NV, AC, "MSBASIC", 1, &slot) == MS_OK &&
           slot == 1, "prog A: copy shadows at A>");
     CHECK(ms_resolve_program(V, NV, AC, "MSBASIC", 2, &slot) == MS_OK &&
-          slot == 8, "prog B: wins at B>");
+          slot == 6, "prog B: wins at B>");
     CHECK(ms_resolve_program(V, NV, AC, "A:MSBASIC", 2, &slot) == MS_OK &&
           slot == 1, "prog explicit A: at B> -> A: copy");
     V[1].name = ""; V[1].name_len = 0; V[1].len = 0;

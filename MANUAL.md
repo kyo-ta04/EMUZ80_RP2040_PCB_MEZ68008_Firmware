@@ -118,10 +118,16 @@ B: カタログ（0.05 収録）：
 | スロット | 名前 | サイズ | sum |
 |---|---|---|---|
 | 4 | ASCIIART.BAS | 314 | D05D |
-| 5 | MIDSOAK.BAS | 2294 | 815D |
-| 6 | S7PROBE.BAS | 199 | 7210 |
-| 7 | EHBASIC.COM | 16384 | 090C |
-| 8 | MSBASIC.COM | 29424 | 334F |
+| 5 | EHBASIC.COM | 16384 | 090C |
+| 6 | MSBASIC.COM | 29424 | 334F |
+
+MIDSOAK.BAS と S7PROBE.BAS は 2026-12-11 にカタログから
+外しました。MIDSOAK は EMUC 級（128KB クラス）向けの
+文字列ソークで、64K 機では 12.97G cycles（10.286MHz で
+約21分）かかり、しかも出力は最後の `MIDSOAK DONE` まで
+一切ないため、実機ではハングに見えます。マスターは
+リポの `bench-r27/` に残っており、TRANSFER で A: へ
+送れば実行できます。
 
 EHBASIC.COM / MSBASIC.COM は焼き込んだ BASIC 像そのもの
 です（DIR / FILES に表示されます）。シェルの `BASIC` /
@@ -263,11 +269,9 @@ A>DIR
 A>B:
 B>DIR
 ASCIIART.BAS         314 R- D05D  4
-MIDSOAK.BAS         2294 R- 815D  5
-S7PROBE.BAS          199 R- 7210  6
-EHBASIC.COM        16384 R- 090C  7
-MSBASIC.COM        29424 R- 334F  8
-5 file(s)
+EHBASIC.COM        16384 R- 090C  5
+MSBASIC.COM        29424 R- 334F  6
+3 file(s)
 B>COPY ASCIIART.BAS
 1 file(s) copied
 B>DIR A:
@@ -409,11 +413,9 @@ EMUC 用プログラムの $80E001 のようなアドレス直書きは
 
 - `LOAD "B:ASCIIART.BAS"` → `RUN` で Mandelbrot 描画が
   完走します（68008 実機 10MHz 級で数分）。
-- `LOAD "B:MIDSOAK.BAS"` → `RUN` で文字列 GC の
-  ソークテストが走り、最後に `MIDSOAK DONE` で
-  終わります（実機では数十分級の長時間テストです）。
-- `LOAD "B:S7PROBE.BAS"` → `RUN` は R2.7 拡張の
-  プローブです。
+- MIDSOAK / S7PROBE を回したい場合は `bench-r27/` の
+  マスターを TRANSFER で A: へ送ってから `RUN` します
+  （MIDSOAK は約21分・無出力の長時間テストです）。
 
 ---
 素性：MS-BASIC 68K 64K Rev.1（R2.8 土台、r28-64k

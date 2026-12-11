@@ -7,8 +7,11 @@ Usage:
 
 With no arguments the standard set is used (ruling 5):
   ASCIIART.BAS  redesign/rvm/asciiart.bas      (314/D05D)
-  MIDSOAK.BAS   bench-r27/MIDSOAK.BAS          (2294/815D)
-  S7PROBE.BAS   bench-r27/S7PROBE.BAS          (199/7210)
+MIDSOAK.BAS and S7PROBE.BAS were retired from the catalog
+2026-12-11 (Kyo): MIDSOAK is an EMUC-class soak (12.97G
+cycles on the 64K sim, ~21 min at 10.286 MHz with no
+output until the end, so it looks hung on the MEZ board).
+Their masters stay in bench-r27/.
 Paths are resolved relative to the msbasic-68k tree root
 (three levels up from this script's folder) unless absolute.
 
@@ -49,8 +52,6 @@ ROOT = find_root()  # msbasic-68k/
 
 DEFAULTS = [
     ("ASCIIART.BAS", "redesign/rvm/asciiart.bas"),
-    ("MIDSOAK.BAS", "bench-r27/MIDSOAK.BAS"),
-    ("S7PROBE.BAS", "bench-r27/S7PROBE.BAS"),
 ]
 
 IMAGE_ENTRIES = [
