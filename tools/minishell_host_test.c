@@ -23,7 +23,7 @@ static int fails;
 } while (0)
 
 #define AC 4u   /* A: slots 0..3 */
-#define NV 7u   /* valid slots 0..6 (B: 4..6) */
+#define NV 9u   /* valid slots 0..8 (B: 4..8) */
 
 /* Fake slot table mirroring the shipped state plus test files:
  *   0 ART.BAS    314 RW D05D   (A: copy of the catalog file)
@@ -33,6 +33,8 @@ static int fails;
  *   4 ASCIIART.BAS 314 R- D05D
  *   5 MIDSOAK.BAS 2294 R- 815D
  *   6 S7PROBE.BAS 199 R- 7210
+ *   7 EHBASIC.COM 16384 R- 090C
+ *   8 MSBASIC.COM 29422 R- 4B76
  */
 static ms_view_t V[NV] = {
     { "ART.BAS",      7,  314, 0xD05D, true  },
@@ -42,6 +44,8 @@ static ms_view_t V[NV] = {
     { "ASCIIART.BAS", 12, 314, 0xD05D, false },
     { "MIDSOAK.BAS",  11, 2294, 0x815D, false },
     { "S7PROBE.BAS",  11, 199, 0x7210, false },
+    { "EHBASIC.COM",  11, 16384, 0x090C, false },
+    { "MSBASIC.COM",  11, 29422, 0x4B76, false },
 };
 
 static ms_err_t parse(const char *s, ms_spec_t *sp) {
@@ -97,6 +101,10 @@ int main(void) {
           "explicit A: does not fall back to B:");
     CHECK(resolve_read("NOSUCH.BAS", &slot) == MS_NOT_FOUND,
           "bare unknown not found");
+    CHECK(resolve_read("EHBASIC.COM", &slot) == MS_OK && slot == 7,
+          "bare read EHBASIC.COM slot 7");
+    CHECK(resolve_read("B:MSBASIC.COM", &slot) == MS_OK && slot == 8,
+          "explicit B:MSBASIC.COM slot 8");
     CHECK(resolve_read("0", &slot) == MS_OK && slot == 0,
           "numeric present slot");
     CHECK(resolve_read("1", &slot) == MS_NOT_FOUND,
@@ -124,6 +132,11 @@ int main(void) {
                                &slot, dname, &ow) == MS_OK &&
           slot == 1 && strcmp(dname, "ASCIIART.BAS") == 0 && !ow,
           "copy dest omitted allocates same name");
+    /* MSBASIC.COM source: omitted dest allocates same name. */
+    CHECK(ms_resolve_copy_dest(V, NV, AC, NULL, 8, "MSBASIC.COM",
+                               &slot, dname, &ow) == MS_OK &&
+          slot == 1 && strcmp(dname, "MSBASIC.COM") == 0 && !ow,
+          "copy MSBASIC.COM dest omitted allocates A:");
     /* Named dest existing on A: overwrite target. */
     CHECK(parse("ART.BAS", &sp) == MS_OK &&
           ms_resolve_copy_dest(V, NV, AC, &sp, 4, "ASCIIART.BAS",
@@ -207,7 +220,8 @@ int main(void) {
     /* --- DIR visibility / free count --- */
     CHECK(ms_dir_visible(V, 0, AC) && !ms_dir_visible(V, 1, AC) &&
           ms_dir_visible(V, 2, AC) && ms_dir_visible(V, 3, AC) &&
-          ms_dir_visible(V, 4, AC), "dir visibility rules");
+          ms_dir_visible(V, 4, AC) && ms_dir_visible(V, 7, AC) &&
+          ms_dir_visible(V, 8, AC), "dir visibility rules");
     CHECK(ms_free_a_slots(V, AC) == 1, "free A: slots = 1");
 
     /* --- DIR rows, byte-exact vs BASIC FILES --- */
@@ -226,6 +240,12 @@ int main(void) {
     CHECK(ms_format_dir_row(row, sizeof row, V, 5) == 35 &&
           strcmp(row, "MIDSOAK.BAS         2294 R- 815D  5") == 0,
           "dir row 4-digit length");
+    CHECK(ms_format_dir_row(row, sizeof row, V, 7) == 35 &&
+          strcmp(row, "EHBASIC.COM        16384 R- 090C  7") == 0,
+          "dir row EHBASIC.COM slot 7");
+    CHECK(ms_format_dir_row(row, sizeof row, V, 8) == 35 &&
+          strcmp(row, "MSBASIC.COM        29422 R- 4B76  8") == 0,
+          "dir row MSBASIC.COM slot 8");
 
     /* --- command-line parsing (A> / B> face) --- */
     ms_cmd_t cmd;

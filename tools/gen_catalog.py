@@ -15,10 +15,18 @@ Paths are resolved relative to the msbasic-68k tree root
 Text masters (.BAS/.TXT/.DAT text) are canonicalized to CRLF
 line endings (program-text canonical form; LOAD->SAVE round
 trip is byte-identical).  A file containing non-text bytes is
-stored as-is.  Each entry records name, data, length and BSD
-sum (rotate right 1 per byte, add, mask 16).  The generator
-re-extracts every emitted array and verifies byte identity
-and sums before finishing; any mismatch aborts.
+stored as-is.  Two baked-image entries are always appended
+after the text entries: EHBASIC.COM (the EhBASIC array in
+ehbasic.c) and MSBASIC.COM (the MSBASIC68K array in
+msbasic68k.c).  Their bytes are parsed from those C arrays
+(not duplicated into flash_catalog.h); the header emits
+extern declarations and points the catalog entries at the
+existing arrays.  Each entry records name, data, length and
+BSD sum (rotate right 1 per byte, add, mask 16).  The
+generator re-extracts every emitted text array, re-parses
+the image arrays, and verifies byte identity and sums
+(including MSBASIC68K_BSD_SUM) before finishing; any
+mismatch aborts.
 
 Output: ../flash_catalog.h (next to the firmware main .c).
 """
@@ -28,12 +36,26 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FW = HERE.parent
-ROOT = FW.parent.parent  # msbasic-68k/
+
+
+def find_root() -> Path:
+    for cand in (FW.parent, FW.parent.parent, FW.parent.parent.parent):
+        if (cand / "redesign" / "rvm" / "asciiart.bas").exists():
+            return cand
+    return FW.parent.parent
+
+
+ROOT = find_root()  # msbasic-68k/
 
 DEFAULTS = [
     ("ASCIIART.BAS", "redesign/rvm/asciiart.bas"),
     ("MIDSOAK.BAS", "bench-r27/MIDSOAK.BAS"),
     ("S7PROBE.BAS", "bench-r27/S7PROBE.BAS"),
+]
+
+IMAGE_ENTRIES = [
+    ("EHBASIC.COM", "ehbasic.c", "EhBASIC"),
+    ("MSBASIC.COM", "msbasic68k.c", "MSBASIC68K"),
 ]
 
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,16}$")
@@ -53,6 +75,31 @@ def is_text(data: bytes) -> bool:
 
 def canonical_crlf(data: bytes) -> bytes:
     return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n").replace(b"\n", b"\r\n")
+
+
+def parse_c_array(path: Path, symbol: str) -> bytes:
+    text = path.read_text()
+    m = re.search(
+        rf"const\s+uint8_t\s+{re.escape(symbol)}\s*"
+        rf"(?:\[(\d*)\])?\s*=\s*\{{(.*?)\n\}};",
+        text,
+        re.S,
+    )
+    if not m:
+        raise ValueError(f"array {symbol} not found in {path}")
+    data = bytes(int(x, 16)
+                 for x in re.findall(r"0x([0-9a-fA-F]{1,2})\b", m.group(2)))
+    if m.group(1) and len(data) != int(m.group(1)):
+        raise ValueError(
+            f"{symbol}: parsed {len(data)} bytes, declared {m.group(1)}")
+    return data
+
+
+def parse_msbasic_sum(path: Path) -> int:
+    m = re.search(r"#define\s+MSBASIC68K_BSD_SUM\s+(\d+)u", path.read_text())
+    if not m:
+        raise ValueError(f"MSBASIC68K_BSD_SUM not found in {path}")
+    return int(m.group(1))
 
 
 def c_array(name: str, data: bytes) -> str:
@@ -94,6 +141,19 @@ def main() -> int:
         entries.append({"name": name, "data": data, "sum": bsd(data),
                         "src": str(p.relative_to(ROOT)) if p.is_relative_to(ROOT) else str(p)})
 
+    for name, filename, symbol in IMAGE_ENTRIES:
+        p = FW / filename
+        if not p.exists():
+            print(f"ERROR: image source not found: {p}", file=sys.stderr)
+            return 1
+        try:
+            data = parse_c_array(p, symbol)
+        except ValueError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 1
+        entries.append({"name": name, "data": data, "sum": bsd(data),
+                        "src": filename, "symbol": symbol})
+
     if len(entries) > 32:
         print("ERROR: catalog capacity is 32 entries", file=sys.stderr)
         return 1
@@ -117,7 +177,10 @@ def main() -> int:
     for i, e in enumerate(entries):
         out.append(f"/* {e['name']}: {len(e['data'])} bytes, sum {e['sum']:04X},"
                    f" master {e['src']} */")
-        out.append(c_array(f"flash_catalog_data_{i}", e["data"]))
+        if "symbol" in e:
+            out.append(f"extern const uint8_t {e['symbol']}[];")
+        else:
+            out.append(c_array(f"flash_catalog_data_{i}", e["data"]))
         out.append("")
     out.append("typedef struct {")
     out.append("    const char *name;")
@@ -128,20 +191,48 @@ def main() -> int:
     out.append("")
     out.append("static const flash_catalog_entry_t flash_catalog[FLASH_CATALOG_COUNT] = {")
     for i, e in enumerate(entries):
-        out.append(f'    {{ "{e["name"]}", flash_catalog_data_{i},'
+        data_sym = e.get("symbol", f"flash_catalog_data_{i}")
+        out.append(f'    {{ "{e["name"]}", {data_sym},'
                    f' {len(e["data"])}u, 0x{e["sum"]:04X}u }},')
     out.append("};")
     out.append("")
     out.append("#endif /* FLASH_CATALOG_H */")
     text = "\n".join(out) + "\n"
 
-    # Self-verify: re-extract arrays and check bytes + sums.
+    # Self-verify: re-extract emitted text arrays, re-parse
+    # image arrays, and check bytes + sums.
     for i, e in enumerate(entries):
-        m = re.search(rf"flash_catalog_data_{i}\[\d+\] = \{{(.*?)\}};", text, re.S)
-        got = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-f]{2})", m.group(1)))
+        if "symbol" in e:
+            try:
+                got = parse_c_array(FW / e["src"], e["symbol"])
+            except ValueError as exc:
+                print(f"ERROR: self-verify failed for {e['name']}: {exc}",
+                      file=sys.stderr)
+                return 1
+            if f"extern const uint8_t {e['symbol']}[];" not in text:
+                print(f"ERROR: self-verify failed for {e['name']}: "
+                      "extern declaration missing", file=sys.stderr)
+                return 1
+        else:
+            m = re.search(rf"flash_catalog_data_{i}\[\d+\] = \{{(.*?)\}};",
+                          text, re.S)
+            got = bytes(int(x, 16)
+                        for x in re.findall(r"0x([0-9a-f]{2})", m.group(1)))
         if got != e["data"] or bsd(got) != e["sum"]:
             print(f"ERROR: self-verify failed for {e['name']}", file=sys.stderr)
             return 1
+    try:
+        ms_sum = parse_msbasic_sum(FW / "msbasic68k.h")
+    except ValueError as exc:
+        print(f"ERROR: self-verify failed for MSBASIC.COM: {exc}",
+              file=sys.stderr)
+        return 1
+    ms_entry = next(e for e in entries if e["name"] == "MSBASIC.COM")
+    if ms_entry["sum"] != ms_sum:
+        print("ERROR: self-verify failed for MSBASIC.COM: "
+              f"parsed sum {ms_entry['sum']} != MSBASIC68K_BSD_SUM {ms_sum}",
+              file=sys.stderr)
+        return 1
 
     dst = FW / "flash_catalog.h"
     dst.write_text(text)

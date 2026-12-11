@@ -7,7 +7,7 @@
 
 #include <stdint.h>
 
-#define FLASH_CATALOG_COUNT 3u
+#define FLASH_CATALOG_COUNT 5u
 
 /* ASCIIART.BAS: 314 bytes, sum D05D, master redesign/rvm/asciiart.bas */
 static const uint8_t flash_catalog_data_0[314] = {
@@ -198,6 +198,12 @@ static const uint8_t flash_catalog_data_2[199] = {
     0x4f,0x2c,0x32,0x2e,0x35,0x0d,0x0a,
 };
 
+/* EHBASIC.COM: 16384 bytes, sum 090C, master ehbasic.c */
+extern const uint8_t EhBASIC[];
+
+/* MSBASIC.COM: 29422 bytes, sum 4B76, master msbasic68k.c */
+extern const uint8_t MSBASIC68K[];
+
 typedef struct {
     const char *name;
     const uint8_t *data;
@@ -209,6 +215,8 @@ static const flash_catalog_entry_t flash_catalog[FLASH_CATALOG_COUNT] = {
     { "ASCIIART.BAS", flash_catalog_data_0, 314u, 0xD05Du },
     { "MIDSOAK.BAS", flash_catalog_data_1, 2294u, 0x815Du },
     { "S7PROBE.BAS", flash_catalog_data_2, 199u, 0x7210u },
+    { "EHBASIC.COM", EhBASIC, 16384u, 0x090Cu },
+    { "MSBASIC.COM", MSBASIC68K, 29422u, 0x4B76u },
 };
 
 #endif /* FLASH_CATALOG_H */

@@ -114,9 +114,21 @@ B: カタログ（0.05 収録）：
 | 4 | ASCIIART.BAS | 314 | D05D |
 | 5 | MIDSOAK.BAS | 2294 | 815D |
 | 6 | S7PROBE.BAS | 199 | 7210 |
+| 7 | EHBASIC.COM | 16384 | 090C |
+| 8 | MSBASIC.COM | 29422 | 4B76 |
+
+EHBASIC.COM / MSBASIC.COM は焼き込んだ BASIC 像そのもの
+です（DIR / FILES に表示されます）。シェルの `BASIC` /
+`EHBASIC` コマンドが起動するのはこの像です。BASIC の
+`LOAD "B:MSBASIC.COM"` のような読み込みは意味を持ち
+ません（プログラムテキストではないため `?FC ERROR`
+になります）。COPY で A: へ複写してダンプ照合に使う
+ことはできます。
 
 カタログは `tools/gen_catalog.py` でマスターから生成
-します。差し替えは uf2 再ビルド＋再書き込みです。
+します（.COM 2件は ehbasic.c / msbasic68k.c の像配列を
+参照し、複写はしません）。差し替えは uf2 再ビルド＋
+再書き込みです。
 
 ## ミニシェル（DOS顔サブセット、0.05）
 
@@ -140,7 +152,7 @@ B: カタログ（0.05 収録）：
 | `HELP`（`?`） | — | コマンド一覧 |
 
 名前の書き方は BASIC のファイルスペックと同じです：
-`名前`、`A:名前`、`B:名前`、スロット番号（`0`–`6` 等）、
+`名前`、`A:名前`、`B:名前`、スロット番号（`0`–`8` 等）、
 `番号:名前`（COPY 宛先・REN 対象用）。裸の名前は読み
 ではまずカレントドライブを探し、無ければもう一方へ
 フォールバックします（A> では A→B、B> では B→A）。
@@ -185,8 +197,11 @@ A>DIR
 A>B:
 B>DIR
 ASCIIART.BAS         314 R- D05D  4
-...
-3 file(s)
+MIDSOAK.BAS         2294 R- 815D  5
+S7PROBE.BAS          199 R- 7210  6
+EHBASIC.COM        16384 R- 090C  7
+MSBASIC.COM        29422 R- 4B76  8
+5 file(s)
 B>COPY ASCIIART.BAS
 1 file(s) copied
 B>DIR A:

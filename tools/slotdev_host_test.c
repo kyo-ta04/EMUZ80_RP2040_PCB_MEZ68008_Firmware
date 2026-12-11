@@ -16,6 +16,11 @@
 #include <string.h>
 #include "../slotdev.h"
 
+/* Host definitions for the catalog image externs: the real
+ * baked arrays, so B: readback/COPY checks see true bytes. */
+#include "../ehbasic.c"
+#include "../msbasic68k.c"
+
 static int fails;
 #define CHECK(cond, msg) do { \
     if (!(cond)) { printf("FAIL: %s (line %d)\n", msg, __LINE__); fails++; } \
@@ -100,7 +105,9 @@ int main(void) {
     CHECK(slotdev_read(0) == 'E', "slot1 RP persisted across select");
 
     /* --- invalid select: bit3, selection unchanged, CMD4 = 0 --- */
-    sel(35 + 1);  /* first invalid (VALID = 4 + 3 = 7) */
+    CHECK(FLASH_CATALOG_COUNT == 5 && SLOT_VALID == 9,
+          "catalog count 5, valid slots 0..8");
+    sel(9);  /* first invalid (VALID = 4 + 5 = 9) */
     CHECK((sta() & 0x08) != 0, "invalid select sets bit3");
     read_name(nm);
     CHECK(nstat() == 0 && nm[0] == '\0', "CMD4 under bit3 returns length 0 (ruling 7)");
@@ -129,6 +136,50 @@ int main(void) {
     ncmd(5);
     got = (uint16_t)(slotdev_read(9) | (slotdev_read(10) << 8));
     CHECK(got == 0xD05D, "catalog CMD5 sum D05D");
+
+    /* --- B: baked-image entries (slots 7/8) --- */
+    sel(7);  /* EHBASIC.COM */
+    read_name(nm);
+    CHECK(strcmp(nm, "EHBASIC.COM") == 0, "slot7 name EHBASIC.COM");
+    len = slotdev_read(4) | (slotdev_read(5) << 8) | (slotdev_read(6) << 16);
+    CHECK(len == 16384, "slot7 LEN = 16384");
+    ncmd(5);
+    got = (uint16_t)(slotdev_read(9) | (slotdev_read(10) << 8));
+    CHECK(got == 0x090C && got == bsd(EhBASIC, 16384),
+          "slot7 CMD5 sum 090C");
+    cmd(1);
+    n = read_all(buf, sizeof buf);
+    CHECK(n == 64 && memcmp(buf, EhBASIC, 64) == 0,
+          "slot7 DATA matches EhBASIC array");
+    sel(8);  /* MSBASIC.COM */
+    read_name(nm);
+    CHECK(strcmp(nm, "MSBASIC.COM") == 0, "slot8 name MSBASIC.COM");
+    len = slotdev_read(4) | (slotdev_read(5) << 8) | (slotdev_read(6) << 16);
+    CHECK(len == 29422, "slot8 LEN = 29422");
+    ncmd(5);
+    got = (uint16_t)(slotdev_read(9) | (slotdev_read(10) << 8));
+    CHECK(got == 0x4B76 && got == MSBASIC68K_BSD_SUM,
+          "slot8 CMD5 sum 4B76");
+    cmd(1);
+    n = read_all(buf, sizeof buf);
+    CHECK(n == 64 && memcmp(buf, MSBASIC68K, 64) == 0 &&
+          buf[0] == 0x00 && buf[1] == 0x01 && buf[6] == 0x0A &&
+          buf[7] == 0x32,
+          "slot8 DATA matches MSBASIC68K header vectors");
+    CHECK(slotdev_copy_to_a(0, 8, NULL), "copy MSBASIC.COM B:->A: ok");
+    sel(0);
+    len = slotdev_read(4) | (slotdev_read(5) << 8) | (slotdev_read(6) << 16);
+    CHECK(len == 29422, "copy MSBASIC.COM LEN = 29422");
+    ncmd(5);
+    got = (uint16_t)(slotdev_read(9) | (slotdev_read(10) << 8));
+    CHECK(got == 0x4B76, "copy MSBASIC.COM sum equals catalog");
+    read_name(nm);
+    CHECK(strcmp(nm, "MSBASIC.COM") == 0, "copy MSBASIC.COM name");
+    cmd(1);
+    n = read_all(buf, sizeof buf);
+    CHECK(n == 64 && memcmp(buf, MSBASIC68K, 64) == 0,
+          "copy MSBASIC.COM bytes match image");
+    slotdev_clear_a(0);
 
     /* --- full write --- */
     sel(3); cmd(2);
