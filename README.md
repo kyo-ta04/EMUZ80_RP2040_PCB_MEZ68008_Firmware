@@ -14,7 +14,7 @@
 - RP2040 デュアルコア + 直接 SIO アクセスによる高速バスエミュレーション
 - USB CDC (stdio_usb) 経由でシリアルをブリッジ
 - 起動時は DOS 式プロンプト `A>` / `B>` のミニシェル（0.05）。EhBASIC (Enhanced 68k BASIC v3.54) と MS-BASIC 68K 64K をコマンドで起動
-- MS-BASIC 68K は Microsoft の 6502 版 BASIC 公式ソース (MIT) の MC68000 移植（R2.8 ツリーの 64K config、像ピン 29424 バイト / BSD sum 13135。詳細は [MANUAL.md](MANUAL.md)）
+- MS-BASIC 68K は Microsoft の 6502 版 BASIC 公式ソース (MIT) の MC68000 移植（R2.8 ツリーの 64K config、像ピン 29424 バイト / BSD sum 13135。詳細は [MANUAL.md](MANUAL.md)、技術仕様は [SPEC.md](https://github.com/kyo-ta04/msbasic-68k/blob/main/SPEC.md)、言語の説明は [64K BASIC 説明書](https://github.com/kyo-ta04/msbasic-68k/blob/main/mez64k-release/msbasic68k-64k-manual-2026-12-12.md)）
 - スロット装置（$E010–$E01B）：A: は SRAM スロット 4 個 × 32KB（揮発）、B: は FLASH 焼き込みカタログ（読取専用）。BASIC の LOAD / SAVE / FILES / OPEN 系が使える
 - ミニシェル動詞：DIR / COPY / DEL / REN / TYPE / DUMP（PUNCH）/ HELP / BASIC / EHBASIC / TRANSFER。`.COM` は名前で起動可（`MSBASIC`、`B:MSBASIC` 等）。BASIC の `SYSTEM` 文でシェルへ戻る
 - システムクロック 過電圧オーバークロック対応（デフォルト 288MHz）
@@ -87,7 +87,7 @@ B: カタログ（0.05 収録）：
 
 **BASIC の終了方法**: MS-BASIC 68K では `SYSTEM` 文でシェルへ戻ります（A: スロットの中身は保持）。もう一つの戻り方は `Ctrl + \` (0x1C) で停止メニューを出し、`R` でシェルへ復帰する形です（USB 接続と A: の中身は保持されます）。
 
-ファイルの出し入れは、シェルの `TRANSFER`（PC → A: スロット）と `DUMP`（スロット → PC、uuencode テキスト）で行います。手順の詳細は [MANUAL.md](MANUAL.md) を参照してください。
+ファイルの出し入れは、シェルの `TRANSFER`（PC → A: スロット）と `DUMP`（スロット → PC、uuencode テキスト）で行います。手順の詳細は [MANUAL.md](MANUAL.md) を参照してください。技術仕様は [SPEC.md](https://github.com/kyo-ta04/msbasic-68k/blob/main/SPEC.md)、BASIC の言語説明は [64K BASIC 説明書](https://github.com/kyo-ta04/msbasic-68k/blob/main/mez64k-release/msbasic68k-64k-manual-2026-12-12.md) にあります。
 
 ### 設定変更（上級者向け）
 `EMUZ80_RP2040_PCB_MEZ68008_Firmware.c` 冒頭の
@@ -116,6 +116,8 @@ float desired_freq = 10000000.0f;    // CLK周波数
 - `msbasic68k.c` / `msbasic68k.h` - MS-BASIC 68K 64K イメージ（29424 バイト / BSD sum 13135。`tools/gen_image.py` で再生成）
 - `tools/` - 生成器（gen_image / gen_catalog / mkpayload）とホストテスト（slotdev_host_test.c、minishell_host_test.c。Pico SDK なしで `gcc -I. tools/*_host_test.c` で実行可）
 - `MANUAL.md` - MS-BASIC 68K 簡易説明書（ミニシェル・スロット装置の利用法）
+- [SPEC.md](https://github.com/kyo-ta04/msbasic-68k/blob/main/SPEC.md) - 機械・スロット装置・ファイル形式の技術仕様（msbasic-68k リポ）
+- [64K BASIC 説明書](https://github.com/kyo-ta04/msbasic-68k/blob/main/mez64k-release/msbasic68k-64k-manual-2026-12-12.md) - MS-BASIC 68K 64K 版の言語説明書（msbasic-68k リポ）
 - `msbasic68k/` - MS-BASIC 68K のソース一式（凍結スナップショット、ビルド方法は同フォルダの README）
 - `CMakeLists.txt` - Pico SDK 用ビルド設定
 
