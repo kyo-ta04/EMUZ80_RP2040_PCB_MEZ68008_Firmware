@@ -13,6 +13,10 @@
  * (EMUC テープブロック意味論のミラー。A: 4x32KB SRAM、
  * B: 焼き込みカタログ。詳細は slotdev.h と MANUAL.md)。
  *
+ * 0.05: 起動メニューにミニシェル (DOS顔サブセット) を追加
+ * (DIR / COPY / DEL / REN / TYPE / HELP。ファーム側のみで
+ * BASIC 像・バス経路は不変。詳細は minishell.h と MANUAL.md)。
+ *
  * Author:  DragonBallEZ
  * License: MIT
  */
@@ -69,6 +73,8 @@ static volatile bool    __attribute__((section(".scratch_x"))) emu_flg = false;
 #include "ehbasic.h"  // EhBASIC program image
 #include "msbasic68k.h"  // MS-BASIC 68K program image
 #include "slotdev.h"  // slot device $E010-$E01B (Step 5)
+#include "minishell.h"  // mini-shell pure part (0.05)
+_Static_assert(MS_NAME_MAX == SLOT_NAME_MAX, "name cap mismatch");
 // #include "ehbasic030.h"  // EhBASIC program image
 
 static void load_to_memory(uint8_t *mem, const uint8_t *data, size_t len, uint16_t offset) {
@@ -268,31 +274,334 @@ void uart_task(void) {
 // work).  tools/mkpayload.py produces and checks this format.
 //
 
-static void print_catalog(void) {
-    printf("B: catalog (%u files):\n", (unsigned)FLASH_CATALOG_COUNT);
-    for (uint32_t i = 0; i < FLASH_CATALOG_COUNT; i++) {
-        printf("  slot %u  %-16s %6lu bytes  sum %04X\n",
-               (unsigned)(SLOT_A_COUNT + i), flash_catalog[i].name,
-               (unsigned long)flash_catalog[i].len, flash_catalog[i].sum);
+/* ---- Mini-shell (0.05): DIR printing + file verbs ----
+ * DIR rows are byte-identical to BASIC FILES rows (the
+ * formatting lives in minishell.h and is host-tested).  All
+ * verbs run on core0 while the CPU is held in RESET, the
+ * same no-concurrent-access invariant as the transfer menu.
+ * SRAM: views/rows/line buffers are stack-local (< 1KB);
+ * COPY is a direct slot-to-slot memcpy (no staging). */
+
+static void build_views(ms_view_t *v) {
+    for (uint32_t s = 0; s < SLOT_VALID; s++) {
+        v[s].name = slot_name[s];
+        v[s].name_len = slot_name_len[s];
+        v[s].len = slot_wp[s];
+        v[s].sum = slot_sum[s];
+        v[s].writable = (s < SLOT_A_COUNT && slot_wp[s] < SLOT_SIZE);
     }
 }
 
-static void print_a_slots(void) {
-    printf("A: slots (SRAM, volatile):\n");
-    for (uint32_t s = 0; s < SLOT_A_COUNT; s++) {
-        printf("  slot %u  %-16s %6lu bytes  sum %04X\n",
-               (unsigned)s,
-               slot_name_len[s] ? slot_name[s] : "(unnamed)",
-               (unsigned long)slot_wp[s], slot_sum[s]);
+static void print_dir_range(uint32_t lo, uint32_t hi) {
+    ms_view_t v[SLOT_TOTAL];
+    build_views(v);
+    char row[40];
+    uint32_t shown = 0;
+    for (uint32_t s = lo; s < hi; s++) {
+        if (!ms_dir_visible(v, s, SLOT_A_COUNT)) continue;
+        ms_format_dir_row(row, sizeof row, v, s);
+        printf("%s\n", row);
+        shown++;
     }
+    printf("%u file(s)  %u slot(s) free\n",
+           (unsigned)shown, (unsigned)ms_free_a_slots(v, SLOT_A_COUNT));
 }
+
+static void print_dir_all(void) {
+    print_dir_range(0, SLOT_VALID);
+}
+
+/* One-char pushback so the line reader's CRLF pair-mate peek
+ * never eats a typed-ahead character. */
+static int key_pushback = -1;
 
 static int wait_key(void) {
+    if (key_pushback >= 0) {
+        int c = key_pushback;
+        key_pushback = -1;
+        return c;
+    }
     int c;
     while ((c = getchar_timeout_us(0)) == PICO_ERROR_TIMEOUT) {
         tight_loop_contents();
     }
     return c;
+}
+
+/* Argument line reader for the mini-shell verbs: echo, BS/DEL
+ * erase, CR/LF ends, ESC/Ctrl-C aborts (returns false), 24
+ * chars max (drive prefix + 16-char name + slack).  An empty
+ * line is a valid answer (omitted argument). */
+static bool read_arg_line(const char *prompt, char *buf, int cap) {
+    printf("%s", prompt);
+    int n = 0;
+    while (true) {
+        int c = wait_key();
+        if (c == 0x1B || c == 0x03) {          /* ESC / Ctrl-C */
+            printf("\n");
+            return false;
+        }
+        if (c == '\r' || c == '\n') {
+            /* Swallow the pair mate of a CRLF/LFCR ending;
+             * anything else typed ahead goes to pushback. */
+            int mate = (c == '\r') ? '\n' : '\r';
+            int peek = getchar_timeout_us(0);
+            if (peek != PICO_ERROR_TIMEOUT && peek != mate) {
+                key_pushback = peek;
+            }
+            printf("\n");
+            buf[n] = '\0';
+            return true;
+        }
+        if (c == 0x08 || c == 0x7F) {
+            if (n > 0) {
+                n--;
+                printf("\b \b");
+            }
+            continue;
+        }
+        if (c >= 0x20 && c < 0x7F && n < cap - 1) {
+            buf[n++] = (char)c;
+            putchar(c);
+        }
+    }
+}
+
+static bool confirm_yn(const char *what, const char *name) {
+    printf("%s %s (Y/N)? ", what, name);
+    int k = wait_key();
+    if (k >= 0x20 && k < 0x7F) putchar(k);
+    printf("\n");
+    return k == 'y' || k == 'Y';
+}
+
+static const char *ms_err_msg(ms_err_t e) {
+    switch (e) {
+    case MS_NOT_FOUND:     return "File not found";
+    case MS_INVALID:       return "Invalid file name";
+    case MS_ACCESS_DENIED: return "Access denied";
+    case MS_DUPLICATE:     return "Duplicate file name";
+    case MS_NO_FREE:       return "No free slot";
+    case MS_SELF_COPY:     return "File cannot be copied onto itself";
+    case MS_TOO_BIG:       return "File too large";
+    default:               return "Error";
+    }
+}
+
+/* Display name for confirmations: registered name or SLOTn. */
+static void slot_disp_name(uint32_t s, char *buf, int cap) {
+    if (slot_name_len[s] > 0) {
+        snprintf(buf, (size_t)cap, "%s", slot_name[s]);
+    } else {
+        snprintf(buf, (size_t)cap, "SLOT%u", (unsigned)s);
+    }
+}
+
+static void verb_dir(void) {
+    char line[25];
+    if (!read_arg_line("DIR (blank = all): ", line, sizeof line)) return;
+    if (!line[0]) {
+        print_dir_all();
+        return;
+    }
+    ms_spec_t sp;
+    ms_err_t e = ms_parse_spec(line, &sp);
+    if (e != MS_OK) {
+        printf("%s\n", ms_err_msg(e));
+        return;
+    }
+    if (sp.drive_only) {
+        if (sp.drive == 1) print_dir_range(0, SLOT_A_COUNT);
+        else print_dir_range(SLOT_A_COUNT, SLOT_VALID);
+        return;
+    }
+    ms_view_t v[SLOT_TOTAL];
+    build_views(v);
+    uint32_t slot;
+    e = ms_resolve_read(v, SLOT_VALID, SLOT_A_COUNT, &sp, &slot);
+    if (e != MS_OK) {
+        printf("%s\n", ms_err_msg(e));
+        return;
+    }
+    print_dir_range(slot, slot + 1);
+}
+
+static void verb_copy(void) {
+    char line[25];
+    if (!read_arg_line("COPY source: ", line, sizeof line)) return;
+    if (!line[0]) return;
+    ms_view_t v[SLOT_TOTAL];
+    build_views(v);
+    ms_spec_t sp;
+    ms_err_t e = ms_parse_spec(line, &sp);
+    if (e != MS_OK) {
+        printf("%s\n", ms_err_msg(e));
+        return;
+    }
+    uint32_t src;
+    e = ms_resolve_read(v, SLOT_VALID, SLOT_A_COUNT, &sp, &src);
+    if (e != MS_OK) {
+        printf("%s\n", ms_err_msg(e));
+        return;
+    }
+    if (slot_wp[src] > SLOT_SIZE) {
+        printf("%s\n", ms_err_msg(MS_TOO_BIG));
+        return;
+    }
+    char dline[25];
+    if (!read_arg_line("destination (blank = same name): ",
+                       dline, sizeof dline)) return;
+    ms_spec_t dsp;
+    const ms_spec_t *dsp_p = NULL;
+    if (dline[0]) {
+        e = ms_parse_spec(dline, &dsp);
+        if (e != MS_OK) {
+            printf("%s\n", ms_err_msg(e));
+            return;
+        }
+        dsp_p = &dsp;
+    }
+    const char *src_name = slot_name_len[src] ? slot_name[src] : "";
+    uint32_t dst;
+    char dst_name[MS_NAME_MAX + 1];
+    bool overwrite;
+    e = ms_resolve_copy_dest(v, SLOT_VALID, SLOT_A_COUNT, dsp_p,
+                             src, src_name, &dst, dst_name, &overwrite);
+    if (e == MS_INVALID && !src_name[0]) {
+        printf("Destination name required\n");
+        return;
+    }
+    if (e != MS_OK) {
+        printf("%s\n", ms_err_msg(e));
+        return;
+    }
+    if (overwrite) {
+        char disp[24];
+        slot_disp_name(dst, disp, sizeof disp);
+        if (!confirm_yn("Overwrite", disp)) return;
+    }
+    if (!slotdev_copy_to_a(dst, src, dst_name)) {
+        printf("Error\n");
+        return;
+    }
+    printf("1 file(s) copied\n");
+}
+
+static void verb_del(void) {
+    char line[25];
+    if (!read_arg_line("DEL file: ", line, sizeof line)) return;
+    if (!line[0]) return;
+    ms_view_t v[SLOT_TOTAL];
+    build_views(v);
+    ms_spec_t sp;
+    ms_err_t e = ms_parse_spec(line, &sp);
+    if (e != MS_OK) {
+        printf("%s\n", ms_err_msg(e));
+        return;
+    }
+    uint32_t slot;
+    e = ms_resolve_read(v, SLOT_VALID, SLOT_A_COUNT, &sp, &slot);
+    if (e != MS_OK) {
+        printf("%s\n", ms_err_msg(e));
+        return;
+    }
+    if (slot >= SLOT_A_COUNT) {
+        printf("%s\n", ms_err_msg(MS_ACCESS_DENIED));
+        return;
+    }
+    char disp[24];
+    slot_disp_name(slot, disp, sizeof disp);
+    if (!confirm_yn("Delete", disp)) return;
+    slotdev_clear_a(slot);
+    printf("1 file(s) deleted\n");
+}
+
+static void verb_ren(void) {
+    char line[25];
+    if (!read_arg_line("REN old name: ", line, sizeof line)) return;
+    if (!line[0]) return;
+    ms_view_t v[SLOT_TOTAL];
+    build_views(v);
+    ms_spec_t sp;
+    ms_err_t e = ms_parse_spec(line, &sp);
+    if (e != MS_OK) {
+        printf("%s\n", ms_err_msg(e));
+        return;
+    }
+    uint32_t slot;
+    e = ms_resolve_ren_target(v, SLOT_VALID, SLOT_A_COUNT, &sp, &slot);
+    if (e != MS_OK) {
+        printf("%s\n", ms_err_msg(e));
+        return;
+    }
+    char nline[25];
+    if (!read_arg_line("new name: ", nline, sizeof nline)) return;
+    if (!nline[0]) return;
+    ms_spec_t nsp;
+    e = ms_parse_spec(nline, &nsp);
+    if (e != MS_OK || nsp.has_slot || nsp.drive_only) {
+        printf("%s\n", ms_err_msg(MS_INVALID));
+        return;
+    }
+    if (nsp.drive == 2) {
+        printf("%s\n", ms_err_msg(MS_ACCESS_DENIED));
+        return;
+    }
+    if (ms_name_taken_a(v, SLOT_A_COUNT, nsp.name, slot)) {
+        printf("%s\n", ms_err_msg(MS_DUPLICATE));
+        return;
+    }
+    if (!slotdev_rename_a(slot, nsp.name)) {
+        printf("Error\n");
+        return;
+    }
+    printf("1 file(s) renamed\n");
+}
+
+static void verb_type(void) {
+    char line[25];
+    if (!read_arg_line("TYPE file: ", line, sizeof line)) return;
+    if (!line[0]) return;
+    ms_view_t v[SLOT_TOTAL];
+    build_views(v);
+    ms_spec_t sp;
+    ms_err_t e = ms_parse_spec(line, &sp);
+    if (e != MS_OK) {
+        printf("%s\n", ms_err_msg(e));
+        return;
+    }
+    uint32_t slot;
+    e = ms_resolve_read(v, SLOT_VALID, SLOT_A_COUNT, &sp, &slot);
+    if (e != MS_OK) {
+        printf("%s\n", ms_err_msg(e));
+        return;
+    }
+    uint32_t len = 0;
+    const uint8_t *p = slotdev_data_ptr(slot, &len);
+    if (!p) {
+        printf("%s\n", ms_err_msg(MS_NOT_FOUND));
+        return;
+    }
+    uint32_t lines = 0;
+    for (uint32_t i = 0; i < len; i++) {
+        putchar(p[i]);
+        if (p[i] == '\n' && ++lines >= 23 && i + 1 < len) {
+            printf("-- More --");
+            int k = wait_key();
+            printf("\r          \r");
+            if (k == 0x1B || k == 0x03) return;
+            lines = 0;
+        }
+    }
+    if (len > 0 && p[len - 1] != '\n') printf("\n");
+}
+
+static void print_help(void) {
+    printf("[1] EhBASIC  [2] MS-BASIC 68K R2.8-64KB  [T] transfer to A:\n");
+    printf("[D] DIR [file]   [C] COPY src [dst]  [E] DEL file\n");
+    printf("[R] REN old new  [Y] TYPE file       [L] DIR (alias)\n");
+    printf("Names: NAME, A:NAME, B:NAME, slot number. "
+           "Bare names read A: then B:.\n");
 }
 
 /* Read one line (CR/LF terminated, CR skipped).  Returns false
@@ -488,8 +797,7 @@ static void halt_menu(void) {
             dump_slot((uint32_t)(k - '0'));
             printf("[0-3] dump  [L] list  [R] reboot\n");
         } else if (k == 'l' || k == 'L') {
-            print_a_slots();
-            print_catalog();
+            print_dir_all();
         } else if (k == 'r' || k == 'R') {
             /* Soft return to the boot menu, not a chip reset:
              * a watchdog/AIRCR reboot re-enumerates USB CDC, so
@@ -523,7 +831,7 @@ int main() {
     stdio_init_all();
     sleep_ms(2000);
 
-    printf("EMUZ80_RP2040 MEZ68008 - 0.04\n");
+    printf("EMUZ80_RP2040 MEZ68008 - 0.05\n");
     if (clock_ok) {
         printf("sysclk %0.3fMHz\n", target_khz / 1000.0f);
     } else {
@@ -587,15 +895,24 @@ int main() {
         // the L key still lists on demand.
 
         // デュアルブート選択: '1' EhBASIC / '2' MS-BASIC 68K R2.8-64KB。
-        // 'T' で A: スロットへの転送、'L' でスロット一覧。
-        // (0.03 の「その他のキー = EhBASIC」は廃止し、不明キーは無視)
+        // 'T' で A: スロットへの転送。0.05 でミニシェル動詞
+        // (D/C/E/R/Y/?、L は DIR の別名) を追加。
+        // (0.03 の「その他のキー = EhBASIC」は廃止)
         bool use_msbasic = false;
         bool chosen = false;
+        bool show_menu = true;
         while (!chosen) {
-            printf("Select BASIC: [1] EhBASIC  [2] MS-BASIC 68K R2.8-64KB  "
-                   "[T] transfer to A:  [L] list slots\n");
+            if (show_menu) {
+                printf("Select BASIC: [1] EhBASIC  "
+                       "[2] MS-BASIC 68K R2.8-64KB  [T] transfer to A:\n");
+                printf("Files: [D] DIR  [C] COPY  [E] DEL  [R] REN  "
+                       "[Y] TYPE  [?] help\n");
+            }
+            show_menu = true;
             int sel = wait_key();
-            if (sel == '1') {
+            if (sel == '\r' || sel == '\n') {
+                show_menu = false;   /* stray line ending: no reprint */
+            } else if (sel == '1') {
                 use_msbasic = false;
                 chosen = true;
             } else if (sel == '2') {
@@ -603,9 +920,21 @@ int main() {
                 chosen = true;
             } else if (sel == 't' || sel == 'T') {
                 transfer_menu();
-            } else if (sel == 'l' || sel == 'L') {
-                print_a_slots();
-                print_catalog();
+            } else if (sel == 'd' || sel == 'D' ||
+                       sel == 'l' || sel == 'L') {
+                verb_dir();
+            } else if (sel == 'c' || sel == 'C') {
+                verb_copy();
+            } else if (sel == 'e' || sel == 'E') {
+                verb_del();
+            } else if (sel == 'r' || sel == 'R') {
+                verb_ren();
+            } else if (sel == 'y' || sel == 'Y') {
+                verb_type();
+            } else if (sel == '?') {
+                print_help();
+            } else {
+                printf("Bad command or file name\n");
             }
         }
         // Start CLK via PWM on GP29 (自動計算で周波数設定)

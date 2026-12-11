@@ -370,4 +370,78 @@ static void slotdev_clear_a(uint32_t s) {
     slot_name_len[s] = 0;
 }
 
+/* ---- mini-shell helpers (0.05; core0 only, CPU stopped) ----
+ * Name arguments arrive validated (1..16 chars) from
+ * minishell.h's parser; helpers uppercase defensively like
+ * slotdev_store_a does.  Duplicate policy lives in
+ * minishell.h (ms_name_taken_a); these helpers only mutate. */
+
+/* Is `name` registered on an A: slot other than `except`?
+ * (except may be UINT32_MAX.)  FSP_DUP's rule. */
+static bool slotdev_name_taken_a(const char *name, uint32_t except) {
+    uint32_t n = 0;
+    while (name[n] && n < SLOT_NAME_MAX) n++;
+    for (uint32_t s = 0; s < SLOT_A_COUNT; s++) {
+        if (s == except || slot_name_len[s] != n) continue;
+        bool eq = true;
+        for (uint32_t i = 0; i < n; i++) {
+            char c = name[i];
+            if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+            if (slot_name[s][i] != c) { eq = false; break; }
+        }
+        if (eq) return true;
+    }
+    return false;
+}
+
+/* First empty A: slot (unnamed, length 0), or -1. */
+static int32_t slotdev_alloc_a(void) {
+    for (uint32_t s = 0; s < SLOT_A_COUNT; s++) {
+        if (slot_name_len[s] == 0 && slot_wp[s] == 0) return (int32_t)s;
+    }
+    return -1;
+}
+
+/* Rename A: slot `s` (also names an unnamed slot).  False
+ * for a B: slot index or an empty name. */
+static bool slotdev_rename_a(uint32_t s, const char *name) {
+    if (s >= SLOT_A_COUNT || !name || !name[0]) return false;
+    uint32_t n = 0;
+    while (name[n] && n < SLOT_NAME_MAX) {
+        char c = name[n];
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        slot_name[s][n] = c;
+        n++;
+    }
+    slot_name[s][n] = '\0';
+    slot_name_len[s] = n;
+    return true;
+}
+
+/* Byte pointer + length for a slot's contents (TYPE):
+ * catalog flash for B:, slot_data for A:.  RP is not touched.
+ * Returns NULL for an invalid slot index. */
+static const uint8_t *slotdev_data_ptr(uint32_t s, uint32_t *len_out) {
+    if (s >= SLOT_VALID) return NULL;
+    *len_out = slot_wp[s];
+    return (s >= SLOT_A_COUNT)
+        ? flash_catalog[s - SLOT_A_COUNT].data
+        : slot_data[s];
+}
+
+/* Copy slot `src` (A: or B:) into A: slot `dst`, registering
+ * `name` (NULL keeps the source name).  Slot-to-slot memcpy
+ * plus slotdev_commit_a, so WP/RP/sum/name settle in one
+ * place; the recomputed sum equals the source sum.  False
+ * for a B: destination, self-copy, or an over-size source
+ * (a catalog master larger than SLOT_SIZE). */
+static bool slotdev_copy_to_a(uint32_t dst, uint32_t src, const char *name) {
+    if (dst >= SLOT_A_COUNT || src >= SLOT_VALID || dst == src) return false;
+    uint32_t len = 0;
+    const uint8_t *p = slotdev_data_ptr(src, &len);
+    if (!p || len > SLOT_SIZE) return false;
+    memcpy(slot_data[dst], p, len);
+    return slotdev_commit_a(dst, len, name ? name : slot_name[src]);
+}
+
 #endif /* SLOTDEV_H */

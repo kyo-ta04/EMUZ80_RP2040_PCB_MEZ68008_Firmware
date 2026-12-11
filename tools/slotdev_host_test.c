@@ -187,6 +187,68 @@ int main(void) {
     len = slotdev_read(4) | (slotdev_read(5) << 8) | (slotdev_read(6) << 16);
     CHECK(len == 314, "session reset preserves B: catalog");
 
+    /* --- mini-shell helpers (0.05) --- */
+    /* State here: slot0 empty, slot1 "HELLO\r\n" unnamed,
+     * slot2 LOOP.BAS 12B, slot3 full (SLOT_SIZE) unnamed. */
+    CHECK(slotdev_alloc_a() == 0, "alloc_a first empty slot");
+    CHECK(slotdev_rename_a(1, "hello.txt"), "rename_a ok");
+    sel(1);
+    read_name(nm);
+    CHECK(strcmp(nm, "HELLO.TXT") == 0, "rename_a uppercases");
+    CHECK(!slotdev_rename_a(4, "X"), "rename_a rejects B: slot");
+    CHECK(!slotdev_rename_a(1, ""), "rename_a rejects empty name");
+    CHECK(slotdev_name_taken_a("HELLO.TXT", 2), "name_taken: duplicate");
+    CHECK(!slotdev_name_taken_a("HELLO.TXT", 1), "name_taken: self exempt");
+    CHECK(!slotdev_name_taken_a("ASCIIART.BAS", 0),
+          "name_taken: B: name does not block A:");
+    CHECK(slotdev_name_taken_a("loop.bas", 0), "name_taken: case-fold");
+
+    /* COPY B:->A: into the allocated slot, source name kept. */
+    int32_t dst = slotdev_alloc_a();
+    CHECK(dst == 0 && slotdev_copy_to_a((uint32_t)dst, 4, NULL),
+          "copy B:->A: ok");
+    sel(0); cmd(1);
+    n = read_all(buf, sizeof buf);
+    CHECK(n == 64 && memcmp(buf, "10 FOR Y=-12 TO 12\r\n", 20) == 0,
+          "copy B:->A: bytes match catalog");
+    ncmd(5);
+    got = (uint16_t)(slotdev_read(9) | (slotdev_read(10) << 8));
+    CHECK(got == 0xD05D, "copy B:->A: sum equals catalog D05D");
+    read_name(nm);
+    CHECK(strcmp(nm, "ASCIIART.BAS") == 0, "copy B:->A: name registered");
+    CHECK(slotdev_alloc_a() == -1, "alloc_a none when all occupied");
+
+    /* COPY A:->A: with explicit name (overwrite slot 3 is full;
+     * use slot 1 as destination over HELLO.TXT). */
+    CHECK(slotdev_copy_to_a(1, 0, "ART2.BAS"), "copy A:->A: ok");
+    sel(1); cmd(1);
+    n = read_all(buf, sizeof buf);
+    CHECK(n == 64 && memcmp(buf, "10 FOR Y=-12 TO 12\r\n", 20) == 0,
+          "copy A:->A: bytes match");
+    read_name(nm);
+    CHECK(strcmp(nm, "ART2.BAS") == 0, "copy A:->A: explicit name");
+    CHECK(!slotdev_copy_to_a(1, 1, NULL), "copy self rejected");
+    CHECK(!slotdev_copy_to_a(4, 0, NULL), "copy B: dest rejected");
+    CHECK(!slotdev_copy_to_a(0, 99, NULL), "copy bad src rejected");
+
+    /* TYPE accessor: bytes + RP untouched. */
+    sel(2); cmd(1);
+    (void)slotdev_read(0); (void)slotdev_read(0);  /* RP = 2 */
+    uint32_t tlen = 0;
+    const uint8_t *tp = slotdev_data_ptr(2, &tlen);
+    CHECK(tp && tlen == 12 && memcmp(tp, "20 GOTO 20\r\n", 12) == 0,
+          "data_ptr A: bytes");
+    CHECK(slotdev_read(0) == ' ', "data_ptr leaves RP unmoved");
+    tp = slotdev_data_ptr(6, &tlen);
+    CHECK(tp && tlen == 199, "data_ptr B: length");
+    CHECK(slotdev_data_ptr(99, &tlen) == NULL, "data_ptr bad slot NULL");
+
+    /* DEL path (clear_a): name resolution gone afterwards. */
+    slotdev_clear_a(1);
+    CHECK(slotdev_alloc_a() == 1, "clear_a frees slot for alloc");
+    CHECK(!slotdev_name_taken_a("ART2.BAS", UINT32_MAX),
+          "clear_a removes name");
+
     printf(fails ? "RESULT: %d FAIL\n" : "RESULT: ALL PASS\n", fails);
     return fails ? 1 : 0;
 }
