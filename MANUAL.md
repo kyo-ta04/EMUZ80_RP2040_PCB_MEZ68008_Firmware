@@ -35,11 +35,11 @@ Select BASIC: [1] EhBASIC  [2] MS-BASIC 68K R2.8-64KB  [T] transfer to A:  [L] l
 MS-BASIC 68K を選ぶと、ロードログの後にこう出ます：
 
 ```
-MS-BASIC 68K R2.8-64KB loaded to memory (size=29206 bytes, sum=41032)
+MS-BASIC 68K R2.8-64KB loaded to memory (size=29212 bytes, sum=64933)
 ### MS-BASIC 68K ###
 COPYRIGHT 1977 BY MICROSOFT CO.
 PORTED FROM 6502 TO MC68000
-64K REV.1
+R2.8-64KB REV.1
 13312 BYTES FREE
 READY.
 ```
