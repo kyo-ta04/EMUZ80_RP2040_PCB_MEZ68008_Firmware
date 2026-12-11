@@ -42,7 +42,7 @@ Select BASIC: [1] EhBASIC  [2] MS-BASIC 68K 64K  [T] transfer to A:  [L] list sl
 MS-BASIC 68K を選ぶと、ロードログの後にこう出ます：
 
 ```
-MS-BASIC 68K 64K loaded to memory (size=29206 bytes, sum=40880)
+MS-BASIC 68K 64K loaded to memory (size=29206 bytes, sum=41032)
 ### MS-BASIC 68K ###
 COPYRIGHT 1977 BY MICROSOFT CO.
 PORTED FROM 6502 TO MC68000
@@ -208,6 +208,17 @@ PEEK / POKE / DEEK 系と USR のアドレスは**物理アドレス
 の番地が一致します。$E000 ページ（$E000–$E0FF）は I/O
 専用で、RAM としては使えません（読みは装置応答、
 ACIA／スロット装置以外の書き込みは無視されます）。
+
+PEEK / POKE / WAIT / DEEK / LEEK / DOKE / LOKE の
+アドレスは $0000〜$FFFF の範囲で、65536 以上は
+`?IQ ERROR` です（バスの回り込みで別名アクセスには
+なりません）。開始アドレスが範囲内で $FFFF をまたぐ
+DEEK / LEEK / DOKE / LOKE は、はみ出したバイトが
+$0000 側へ回り込みます。USR ベクタの値には制限が
+ありません（65536 以上は回り込んで実行されます）。
+EMUC 用プログラムの $80E001 のようなアドレス直書きは
+この機では `?IQ ERROR` になるので、実アドレス
+（$E001 等）へ書き換えてください。
 
 ## 制限・未実装
 
