@@ -155,11 +155,11 @@ int main(void) {
     read_name(nm);
     CHECK(strcmp(nm, "MSBASIC.COM") == 0, "slot8 name MSBASIC.COM");
     len = slotdev_read(4) | (slotdev_read(5) << 8) | (slotdev_read(6) << 16);
-    CHECK(len == 29422, "slot8 LEN = 29422");
+    CHECK(len == 29424, "slot8 LEN = 29424");
     ncmd(5);
     got = (uint16_t)(slotdev_read(9) | (slotdev_read(10) << 8));
-    CHECK(got == 0x4B76 && got == MSBASIC68K_BSD_SUM,
-          "slot8 CMD5 sum 4B76");
+    CHECK(got == 0x334F && got == MSBASIC68K_BSD_SUM,
+          "slot8 CMD5 sum 334F");
     cmd(1);
     n = read_all(buf, sizeof buf);
     CHECK(n == 64 && memcmp(buf, MSBASIC68K, 64) == 0 &&
@@ -169,10 +169,10 @@ int main(void) {
     CHECK(slotdev_copy_to_a(0, 8, NULL), "copy MSBASIC.COM B:->A: ok");
     sel(0);
     len = slotdev_read(4) | (slotdev_read(5) << 8) | (slotdev_read(6) << 16);
-    CHECK(len == 29422, "copy MSBASIC.COM LEN = 29422");
+    CHECK(len == 29424, "copy MSBASIC.COM LEN = 29424");
     ncmd(5);
     got = (uint16_t)(slotdev_read(9) | (slotdev_read(10) << 8));
-    CHECK(got == 0x4B76, "copy MSBASIC.COM sum equals catalog");
+    CHECK(got == 0x334F, "copy MSBASIC.COM sum equals catalog");
     read_name(nm);
     CHECK(strcmp(nm, "MSBASIC.COM") == 0, "copy MSBASIC.COM name");
     cmd(1);
@@ -299,6 +299,22 @@ int main(void) {
     CHECK(slotdev_alloc_a() == 1, "clear_a frees slot for alloc");
     CHECK(!slotdev_name_taken_a("ART2.BAS", UINT32_MAX),
           "clear_a removes name");
+
+    /* SYSCTL exit request (BASIC SYSTEM writes 2). */
+    CHECK(!slotdev_exit_requested(), "sysctl: no exit at start");
+    slotdev_write(11, 1);
+    CHECK(!slotdev_exit_requested(), "sysctl: write 1 ignored");
+    slotdev_write(11, 0);
+    CHECK(!slotdev_exit_requested(), "sysctl: write 0 ignored");
+    slotdev_write(11, 2);
+    CHECK(slotdev_exit_requested(), "sysctl: write 2 requests exit");
+    CHECK(slotdev_read(11) == 0, "sysctl: reads as 0");
+    slotdev_exit_clear();
+    CHECK(!slotdev_exit_requested(), "sysctl: exit_clear works");
+    slotdev_write(11, 2);
+    slotdev_session_reset();
+    CHECK(!slotdev_exit_requested(),
+          "sysctl: session reset clears exit");
 
     printf(fails ? "RESULT: %d FAIL\n" : "RESULT: ALL PASS\n", fails);
     return fails ? 1 : 0;

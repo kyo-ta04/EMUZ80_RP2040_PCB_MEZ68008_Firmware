@@ -3,8 +3,10 @@
  *
  * Command-line parsing, spec parsing, name resolution and DIR
  * row formatting for the 0.05 DOS-style shell prompt (A> / B>):
- * DIR / COPY / DEL / REN / TYPE / HELP / BASIC / EHBASIC /
- * TRANSFER, plus the A: / B: drive switch.  SDK-free and
+ * DIR / COPY / DEL / REN / TYPE / DUMP (PUNCH) / HELP / BASIC /
+ * EHBASIC / TRANSFER, the A: / B: drive switch, and DOS-style
+ * COM launch by name (an unknown verb resolves NAME.COM).
+ * SDK-free and
  * I/O-free (EMUC shell_core.h style): the slot table arrives
  * as ms_view_t rows built by the caller, so
  * tools/minishell_host_test.c can test the semantics with gcc.
@@ -24,7 +26,8 @@
  *     length-0 rows blank-pad the sum field); DIR lists the
  *     current drive (DIR A: / DIR B: override)
  * Subset divergences (recon rulings): no wildcards, no SLOTn
- * input form (numeric slot only), no RUN verb.
+ * input form (numeric slot only), no RUN verb.  COM launch
+ * takes no arguments (a command tail is a Bad command).
  */
 
 #ifndef MINISHELL_H
@@ -144,6 +147,7 @@ typedef enum {
     MS_V_DEL,
     MS_V_REN,
     MS_V_TYPE,
+    MS_V_DUMP,          /* uuencode dump (alias PUNCH) */
     MS_V_HELP,
     MS_V_BASIC,         /* launch MS-BASIC 68K R2.8-64KB */
     MS_V_EHBASIC,       /* launch EhBASIC */
@@ -159,6 +163,8 @@ typedef struct {
     int drive;                  /* DRIVESW target: 1 = A, 2 = B */
     int nargs;                  /* argument tokens seen (0..) */
     bool arg_too_long;          /* an argument exceeded MS_ARG_MAX */
+    bool verb_too_long;         /* verb token exceeded MS_ARG_MAX */
+    char verb_tok[MS_ARG_MAX + 1];  /* raw first token (COM launch) */
     char arg1[MS_ARG_MAX + 1];
     char arg2[MS_ARG_MAX + 1];
 } ms_cmd_t;
@@ -204,11 +210,22 @@ static inline void ms_parse_cmd(const char *line, ms_cmd_t *cmd) {
         }
     }
 
+    /* Keep the raw first token: an unknown verb falls back
+     * to DOS-style COM launch by name (ms_resolve_program). */
+    if (tlen > MS_ARG_MAX) cmd->verb_too_long = true;
+    {
+        uint32_t n = tlen > MS_ARG_MAX ? MS_ARG_MAX : tlen;
+        memcpy(cmd->verb_tok, tok, n);
+        cmd->verb_tok[n] = '\0';
+    }
+
     if (ms_tok_eq(tok, tlen, "DIR")) cmd->verb = MS_V_DIR;
     else if (ms_tok_eq(tok, tlen, "COPY")) cmd->verb = MS_V_COPY;
     else if (ms_tok_eq(tok, tlen, "DEL")) cmd->verb = MS_V_DEL;
     else if (ms_tok_eq(tok, tlen, "REN")) cmd->verb = MS_V_REN;
     else if (ms_tok_eq(tok, tlen, "TYPE")) cmd->verb = MS_V_TYPE;
+    else if (ms_tok_eq(tok, tlen, "DUMP") || ms_tok_eq(tok, tlen, "PUNCH"))
+        cmd->verb = MS_V_DUMP;
     else if (ms_tok_eq(tok, tlen, "HELP") || ms_tok_eq(tok, tlen, "?"))
         cmd->verb = MS_V_HELP;
     else if (ms_tok_eq(tok, tlen, "BASIC")) cmd->verb = MS_V_BASIC;
@@ -299,6 +316,66 @@ static inline ms_err_t ms_resolve_read_cur(const ms_view_t *v,
     } else {
         s = ms_find_name(v, 0, acount, sp->name);
         if (s < 0) s = ms_find_name(v, acount, nvalid, sp->name);
+    }
+    if (s < 0) return MS_NOT_FOUND;
+    *slot_out = (uint32_t)s;
+    return MS_OK;
+}
+
+/* COM launch resolution (DOS behavior): the raw first token
+ * of an unknown-verb line names a program.  An optional A:/B:
+ * drive prefix is honored; the name part gets ".COM" appended
+ * when it carries no extension, an explicit ".COM" is kept,
+ * and any other extension is MS_INVALID (Bad command).  Bare
+ * names search the current drive first, then the other (the
+ * read order).  The candidate must fit the 16-char name cap,
+ * so a dotless name longer than 12 chars can never match.
+ * Numeric slot forms are not programs here. */
+static inline ms_err_t ms_resolve_program(const ms_view_t *v,
+                                          uint32_t nvalid,
+                                          uint32_t acount,
+                                          const char *tok,
+                                          int cur,
+                                          uint32_t *slot_out) {
+    if (!tok || !*tok) return MS_INVALID;
+    int drive = 0;
+    const char *namepart = tok;
+    if (tok[1] == ':' && (ms_up(tok[0]) == 'A' || ms_up(tok[0]) == 'B')) {
+        drive = (ms_up(tok[0]) == 'A') ? 1 : 2;
+        namepart = tok + 2;
+        if (!*namepart) return MS_INVALID;
+    }
+    char name[MS_NAME_MAX + 1];
+    ms_err_t e = ms_name_norm(namepart, name);
+    if (e != MS_OK) return e;
+
+    char cand[MS_NAME_MAX + 1];
+    uint32_t nl = (uint32_t)strlen(name);
+    int32_t dot = -1;
+    for (uint32_t i = 0; i < nl; i++) {
+        if (name[i] == '.') dot = (int32_t)i;
+    }
+    if (dot < 0) {
+        if (nl + 4u > MS_NAME_MAX) return MS_NOT_FOUND;
+        memcpy(cand, name, nl);
+        memcpy(cand + nl, ".COM", 5u);
+    } else {
+        if (dot == 0) return MS_INVALID;      /* empty base */
+        if (strcmp(name + dot, ".COM") != 0) return MS_INVALID;
+        memcpy(cand, name, nl + 1u);
+    }
+
+    int32_t s;
+    if (drive == 2) {
+        s = ms_find_name(v, acount, nvalid, cand);
+    } else if (drive == 1) {
+        s = ms_find_name(v, 0, acount, cand);
+    } else if (cur == 2) {
+        s = ms_find_name(v, acount, nvalid, cand);
+        if (s < 0) s = ms_find_name(v, 0, acount, cand);
+    } else {
+        s = ms_find_name(v, 0, acount, cand);
+        if (s < 0) s = ms_find_name(v, acount, nvalid, cand);
     }
     if (s < 0) return MS_NOT_FOUND;
     *slot_out = (uint32_t)s;
@@ -554,6 +631,36 @@ static inline int ms_format_dir_row(char *buf, uint32_t cap,
     buf[p++] = (char)('0' + (slot % 10u));
     buf[p] = '\0';
     return (int)p;
+}
+
+/* ---- uuencode (DUMP / PUNCH paper-tape punch) ---- */
+
+/* One uuencode character for a 6-bit value (0 -> '`', the
+ * space-free form; the transfer receiver accepts both). */
+static inline char ms_uu_enc(int v) {
+    return v == 0 ? '`' : (char)(v + 32);
+}
+
+/* Encode one uuencode line (no newline) for chunk p[0..n),
+ * n <= 45: a length character plus 4 chars per 3 bytes.
+ * Writes at most 61 chars + NUL (buf needs 62 bytes) and
+ * returns the length written.  n == 0 yields the "`"
+ * terminator line. */
+static inline uint32_t ms_uu_encode_line(const uint8_t *p, uint32_t n,
+                                         char *buf) {
+    if (n > 45u) n = 45u;
+    uint32_t o = 0;
+    buf[o++] = ms_uu_enc((int)n);
+    for (uint32_t j = 0; j < n; j += 3u) {
+        uint8_t g[3] = {0, 0, 0};
+        for (uint32_t t = 0; t < 3u && j + t < n; t++) g[t] = p[j + t];
+        buf[o++] = ms_uu_enc(g[0] >> 2);
+        buf[o++] = ms_uu_enc(((g[0] & 3) << 4) | (g[1] >> 4));
+        buf[o++] = ms_uu_enc(((g[1] & 15) << 2) | (g[2] >> 6));
+        buf[o++] = ms_uu_enc(g[2] & 63);
+    }
+    buf[o] = '\0';
+    return o;
 }
 
 #endif /* MINISHELL_H */

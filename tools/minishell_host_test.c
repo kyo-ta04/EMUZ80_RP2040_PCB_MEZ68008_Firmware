@@ -34,7 +34,7 @@ static int fails;
  *   5 MIDSOAK.BAS 2294 R- 815D
  *   6 S7PROBE.BAS 199 R- 7210
  *   7 EHBASIC.COM 16384 R- 090C
- *   8 MSBASIC.COM 29422 R- 4B76
+ *   8 MSBASIC.COM 29424 R- 334F
  */
 static ms_view_t V[NV] = {
     { "ART.BAS",      7,  314, 0xD05D, true  },
@@ -45,7 +45,7 @@ static ms_view_t V[NV] = {
     { "MIDSOAK.BAS",  11, 2294, 0x815D, false },
     { "S7PROBE.BAS",  11, 199, 0x7210, false },
     { "EHBASIC.COM",  11, 16384, 0x090C, false },
-    { "MSBASIC.COM",  11, 29422, 0x4B76, false },
+    { "MSBASIC.COM",  11, 29424, 0x334F, false },
 };
 
 static ms_err_t parse(const char *s, ms_spec_t *sp) {
@@ -244,7 +244,7 @@ int main(void) {
           strcmp(row, "EHBASIC.COM        16384 R- 090C  7") == 0,
           "dir row EHBASIC.COM slot 7");
     CHECK(ms_format_dir_row(row, sizeof row, V, 8) == 35 &&
-          strcmp(row, "MSBASIC.COM        29422 R- 4B76  8") == 0,
+          strcmp(row, "MSBASIC.COM        29424 R- 334F  8") == 0,
           "dir row MSBASIC.COM slot 8");
 
     /* --- command-line parsing (A> / B> face) --- */
@@ -367,6 +367,95 @@ int main(void) {
         CHECK(lo == 0 && hi == AC, "dir range A:");
         ms_dir_range(2, AC, NV, &lo, &hi);
         CHECK(lo == AC && hi == NV, "dir range B:");
+    }
+
+    /* --- DUMP verb parsing --- */
+    ms_parse_cmd("DUMP ASCIIART.BAS", &cmd);
+    CHECK(cmd.verb == MS_V_DUMP && cmd.nargs == 1, "cmd DUMP");
+    ms_parse_cmd("punch B:MSBASIC.COM", &cmd);
+    CHECK(cmd.verb == MS_V_DUMP && cmd.nargs == 1, "cmd PUNCH alias");
+
+    /* --- COM launch by name (program resolution) --- */
+    CHECK(ms_resolve_program(V, NV, AC, "MSBASIC", 1, &slot) == MS_OK &&
+          slot == 8, "prog bare MSBASIC -> B: slot 8");
+    CHECK(ms_resolve_program(V, NV, AC, "EHBASIC", 1, &slot) == MS_OK &&
+          slot == 7, "prog bare EHBASIC -> slot 7");
+    CHECK(ms_resolve_program(V, NV, AC, "B:MSBASIC", 1, &slot) == MS_OK &&
+          slot == 8, "prog B:MSBASIC -> slot 8");
+    CHECK(ms_resolve_program(V, NV, AC, "b:msbasic.com", 1, &slot) ==
+              MS_OK && slot == 8,
+          "prog b:msbasic.com lowercase + ext -> slot 8");
+    CHECK(ms_resolve_program(V, NV, AC, "MSBASIC.COM", 2, &slot) ==
+              MS_OK && slot == 8,
+          "prog MSBASIC.COM at B> -> slot 8");
+    CHECK(ms_resolve_program(V, NV, AC, "A:MSBASIC", 1, &slot) ==
+              MS_NOT_FOUND,
+          "prog A:MSBASIC not on A: (explicit drive honored)");
+    CHECK(ms_resolve_program(V, NV, AC, "MSBASIC.BAS", 1, &slot) ==
+              MS_INVALID,
+          "prog wrong extension invalid");
+    CHECK(ms_resolve_program(V, NV, AC, "ASCIIART", 1, &slot) ==
+              MS_NOT_FOUND,
+          "prog ASCIIART (only .BAS exists) not found");
+    CHECK(ms_resolve_program(V, NV, AC, "NOSUCH", 1, &slot) ==
+              MS_NOT_FOUND,
+          "prog unknown not found");
+    CHECK(ms_resolve_program(V, NV, AC, "B:", 1, &slot) == MS_INVALID,
+          "prog drive-only invalid");
+    CHECK(ms_resolve_program(V, NV, AC, ".COM", 1, &slot) == MS_INVALID,
+          "prog empty base invalid");
+    CHECK(ms_resolve_program(V, NV, AC, "1234567890123", 1, &slot) ==
+              MS_NOT_FOUND,
+          "prog 13-char dotless name cannot fit .COM");
+    /* A: copy shadows B: at A>, B: wins at B>. */
+    V[1].name = "MSBASIC.COM"; V[1].name_len = 11; V[1].len = 29424;
+    CHECK(ms_resolve_program(V, NV, AC, "MSBASIC", 1, &slot) == MS_OK &&
+          slot == 1, "prog A: copy shadows at A>");
+    CHECK(ms_resolve_program(V, NV, AC, "MSBASIC", 2, &slot) == MS_OK &&
+          slot == 8, "prog B: wins at B>");
+    CHECK(ms_resolve_program(V, NV, AC, "A:MSBASIC", 2, &slot) == MS_OK &&
+          slot == 1, "prog explicit A: at B> -> A: copy");
+    V[1].name = ""; V[1].name_len = 0; V[1].len = 0;
+    /* The parser keeps the raw token for the fallback. */
+    ms_parse_cmd("B:MSBASIC", &cmd);
+    CHECK(cmd.verb == MS_V_UNKNOWN && cmd.nargs == 0 &&
+          strcmp(cmd.verb_tok, "B:MSBASIC") == 0,
+          "cmd B:MSBASIC unknown with raw token");
+    ms_parse_cmd("MSBASIC X", &cmd);
+    CHECK(cmd.verb == MS_V_UNKNOWN && cmd.nargs == 1,
+          "cmd MSBASIC with arg (caller: Bad command)");
+
+    /* --- uuencode encoder (DUMP) --- */
+    {
+        char ul[62];
+        CHECK(ms_uu_encode_line((const uint8_t *)"", 0, ul) == 1 &&
+              strcmp(ul, "`") == 0, "uu empty -> terminator");
+        CHECK(ms_uu_encode_line((const uint8_t *)"A", 1, ul) == 5 &&
+              strcmp(ul, "!00``") == 0, "uu 1 byte");
+        CHECK(ms_uu_encode_line((const uint8_t *)"Cat", 3, ul) == 5 &&
+              strcmp(ul, "#0V%T") == 0, "uu Cat");
+        uint8_t seq[46];
+        for (uint32_t i = 0; i < 46; i++) seq[i] = (uint8_t)i;
+        CHECK(ms_uu_encode_line(seq, 45, ul) == 61 &&
+              strcmp(ul, "M``$\"`P0%!@<(\"0H+#`T.#Q`1$A,4%187&!D:&QP="
+                         "'A\\@(2(C)\"4F)R@I*BLL") == 0,
+              "uu 45 bytes");
+        CHECK(ms_uu_encode_line(seq + 45, 1, ul) == 5 &&
+              strcmp(ul, "!+0``") == 0, "uu 46th byte line");
+        /* ASCIIART.BAS (CRLF master) first two lines, pinned
+         * against the Python uuencode reference (backtick
+         * zero form; stdlib uudecode round-trips it). */
+        static const char art[] =
+            "10 FOR Y=-12 TO 12\r\n20 FOR X=-39 TO 39\r\n30 CX"
+            "=X*0.0458\r\n40 CY=Y*0.08333\r\n50 ZX=CX\r\n60 ZY=C";
+        CHECK(ms_uu_encode_line((const uint8_t *)art, 45, ul) == 61 &&
+              strcmp(ul, "M,3`@1D]2(%D]+3$R(%1/(#$R#0HR,\"!&3U(@6#TM,"
+                         "SD@5$\\@,SD-\"C,P($-8") == 0,
+              "uu ASCIIART line 1");
+        CHECK(ms_uu_encode_line((const uint8_t *)art + 45, 45, ul) == 61 &&
+              strcmp(ul, "M/5@J,\"XP-#4X#0HT,\"!#63U9*C`N,#@S,S,-\"C4P"
+                         "(%I8/4-8#0HV,\"!:63U#") == 0,
+              "uu ASCIIART line 2");
     }
 
     printf(fails ? "RESULT: %d FAIL\n" : "RESULT: ALL PASS\n", fails);

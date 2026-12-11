@@ -201,7 +201,7 @@ static const uint8_t flash_catalog_data_2[199] = {
 /* EHBASIC.COM: 16384 bytes, sum 090C, master ehbasic.c */
 extern const uint8_t EhBASIC[];
 
-/* MSBASIC.COM: 29422 bytes, sum 4B76, master msbasic68k.c */
+/* MSBASIC.COM: 29424 bytes, sum 334F, master msbasic68k.c */
 extern const uint8_t MSBASIC68K[];
 
 typedef struct {
@@ -216,7 +216,7 @@ static const flash_catalog_entry_t flash_catalog[FLASH_CATALOG_COUNT] = {
     { "MIDSOAK.BAS", flash_catalog_data_1, 2294u, 0x815Du },
     { "S7PROBE.BAS", flash_catalog_data_2, 199u, 0x7210u },
     { "EHBASIC.COM", EhBASIC, 16384u, 0x090Cu },
-    { "MSBASIC.COM", MSBASIC68K, 29422u, 0x4B76u },
+    { "MSBASIC.COM", MSBASIC68K, 29424u, 0x334Fu },
 };
 
 #endif /* FLASH_CATALOG_H */

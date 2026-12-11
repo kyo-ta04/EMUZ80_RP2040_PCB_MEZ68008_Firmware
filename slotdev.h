@@ -28,8 +28,10 @@
  *                  R: NAMESTAT (CMD4: name length; else 0/$FF)
  *   $E019 SUMLO    R: BSD sum low  (after CMD5)
  *   $E01A SUMHI    R: BSD sum high (after CMD5)
- *   $E01B SYSCTL   W: reserved (SYSTEM is a reset-vector jump
- *                     on the BASIC side, ruling S2; ignored)
+ *   $E01B SYSCTL   W: 2 = exit request (BASIC SYSTEM): sets
+ *                     the exit flag core0 polls; the session
+ *                     stops and the shell prompt returns.
+ *                     Other values ignored.  R: 0.
  *
  * Geometry (ruling 3): A: slots 0-3 x 32KB SRAM (volatile),
  * B: catalog slots 4-35 (max 32, read-only, baked flash_catalog.h).
@@ -101,6 +103,21 @@ static uint32_t slot_name_len[SLOT_TOTAL];
 static uint32_t slot_sel;
 static bool     slot_error;
 
+/* SYSCTL exit request (BASIC SYSTEM writes 2): set on the
+ * bus path (core1), polled by core0's session wait loop,
+ * cleared by slotdev_session_reset.  Volatile: the two
+ * cores share it without a lock (single writer, single
+ * reader, monotone within a session). */
+static volatile bool slot_exit_req;
+
+static inline bool slotdev_exit_requested(void) {
+    return slot_exit_req;
+}
+
+static inline void slotdev_exit_clear(void) {
+    slot_exit_req = false;
+}
+
 /* Name channel state. */
 static char     name_buf[SLOT_NAME_MAX + 1];
 static uint32_t name_len;       /* bytes in name_buf */
@@ -126,6 +143,7 @@ static inline bool slot_is_cat(void) {
 static void slotdev_session_reset(void) {
     slot_sel = 0;
     slot_error = false;
+    slot_exit_req = false;
     for (uint32_t s = 0; s < SLOT_TOTAL; s++) {
         slot_rp[s] = 0;
     }
@@ -305,7 +323,10 @@ static inline void slotdev_write(uint32_t off, uint8_t v) {
     case 3: slotdev_command(v); break;
     case 7: slotdev_namedat_write(v); break;
     case 8: slotdev_name_command(v); break;
-    default: break;             /* STA/LEN/SUM/SYSCTL ignored */
+    case 11:                    /* SYSCTL: 2 = exit request */
+        if (v == 2u) slot_exit_req = true;
+        break;
+    default: break;             /* STA/LEN/SUM ignored */
     }
 }
 

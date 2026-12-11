@@ -14,9 +14,10 @@
  * B: 焼き込みカタログ。詳細は slotdev.h と MANUAL.md)。
  *
  * 0.05: DOS プロンプト (A> / B>) のミニシェルを追加
- * (DIR / COPY / DEL / REN / TYPE / HELP / BASIC / EHBASIC /
- * TRANSFER、ドライブ切替つき。ファーム側のみで BASIC 像・
- * バス経路は不変。詳細は minishell.h と MANUAL.md)。
+ * (DIR / COPY / DEL / REN / TYPE / DUMP / HELP / BASIC /
+ * EHBASIC / TRANSFER、ドライブ切替と .COM 名前起動つき。
+ * BASIC SYSTEM は SYSCTL 終了要求でシェルへ戻る。
+ * 詳細は minishell.h と MANUAL.md)。
  *
  * Author:  DragonBallEZ
  * License: MIT
@@ -230,12 +231,25 @@ void __time_critical_func(busemu)(void) {
     emu_flg = false;  // signal to main that we are exiting
 }
 
+/* One-char pushback so the shell line reader's CRLF
+ * pair-mate peek never eats a typed-ahead character.
+ * uart_task drains it first (a typed-ahead Ctrl-\ must
+ * still halt the session). */
+static int key_pushback = -1;
+
 //
 // --- UART Task (Core 0) ---
 //
 void uart_task(void) {
   printf("task UART start..\n\n");
   while (true) {
+    // BASIC SYSTEM (SYSCTL exit request): stop the session
+    // like Ctrl-\ does, but main returns to the shell prompt
+    // instead of opening the halt menu.
+    if (slotdev_exit_requested()) {
+      exit_flag = true;
+      break;
+    }
     // 送信処理: (Z80 -> USB) Z80がデータを書き込んで Busy になったら実行
     if (!uart_tx_ready) {
       if (tud_cdc_connected() && tud_cdc_write_available() > 0) {
@@ -245,7 +259,16 @@ void uart_task(void) {
     }
     // 受信処理(US->Z80) RX Readyがfalseの場合のみ入力をチェック
     if (!uart_rx_ready) {
-      int c = getchar_timeout_us(0);
+      // Drain the shell line reader's pushback first: a
+      // typed-ahead Ctrl-\ swallowed by its CRLF peek must
+      // still halt the session.
+      int c;
+      if (key_pushback >= 0) {
+        c = key_pushback;
+        key_pushback = -1;
+      } else {
+        c = getchar_timeout_us(0);
+      }
       if (c != PICO_ERROR_TIMEOUT) {
         if (c == 0x1C) { // Ctrl-\で終了
           exit_flag = true;
@@ -321,10 +344,6 @@ static void print_dir_range(uint32_t lo, uint32_t hi) {
 static void print_dir_all(void) {
     print_dir_range(0, SLOT_VALID);
 }
-
-/* One-char pushback so the line reader's CRLF pair-mate peek
- * never eats a typed-ahead character. */
-static int key_pushback = -1;
 
 static int wait_key(void) {
     if (key_pushback >= 0) {
@@ -593,20 +612,81 @@ static void verb_type(const ms_cmd_t *cmd, int cur) {
     if (len > 0 && p[len - 1] != '\n') printf("\n");
 }
 
+/* DUMP abort poll, checked between uuencode lines: ESC or
+ * Ctrl-C aborts.  Any other typed-ahead key is stashed in
+ * the pushback and polling stops, so a command typed during
+ * the dump survives intact (the rest stays in the USB
+ * buffer until the prompt reads it). */
+static bool dump_abort_poll(void) {
+    if (key_pushback >= 0) return false;
+    int c = getchar_timeout_us(0);
+    if (c == PICO_ERROR_TIMEOUT) return false;
+    if (c == 0x1B || c == 0x03) return true;
+    key_pushback = c;
+    return false;
+}
+
+/* DUMP file (alias PUNCH): emit the slot's bytes as uuencode
+ * text (paper-tape punch) for PC-side log capture:
+ *   begin 644 <NAME>
+ *   <uuencode lines, LF endings>
+ *   `
+ *   end
+ * No paging.  Name resolution is TYPE's (bare names read
+ * the current drive first, then the other; COMs dump too). */
+static void verb_dump(const ms_cmd_t *cmd, int cur) {
+    ms_view_t v[SLOT_TOTAL];
+    build_views(v);
+    ms_spec_t sp;
+    if (!parse_arg_spec(cmd->arg1, &sp)) return;
+    uint32_t slot;
+    ms_err_t e = ms_resolve_read_cur(v, SLOT_VALID, SLOT_A_COUNT,
+                                     &sp, cur, &slot);
+    if (e != MS_OK) {
+        printf("%s\n", ms_err_msg(e));
+        return;
+    }
+    uint32_t len = 0;
+    const uint8_t *p = slotdev_data_ptr(slot, &len);
+    if (!p) {
+        printf("%s\n", ms_err_msg(MS_NOT_FOUND));
+        return;
+    }
+    char disp[24];
+    slot_disp_name(slot, disp, sizeof disp);
+    printf("begin 644 %s\n", disp);
+    char line[62];
+    for (uint32_t i = 0; i < len; i += 45u) {
+        if (dump_abort_poll()) {
+            printf("\nDUMP aborted\n");
+            return;
+        }
+        uint32_t chunk = len - i;
+        if (chunk > 45u) chunk = 45u;
+        ms_uu_encode_line(p + i, chunk, line);
+        printf("%s\n", line);
+    }
+    printf("`\nend\n");
+}
+
 static void print_help(void) {
     printf("DIR [A:|B:|file]    list files (current drive by default)\n");
     printf("COPY src [dst]      copy a file to A: (dst omitted = same name)\n");
     printf("DEL file            delete an A: file\n");
     printf("REN old new         rename an A: file\n");
     printf("TYPE file           display a file\n");
+    printf("DUMP file           punch a file as uuencode text (alias PUNCH)\n");
     printf("BASIC               start MS-BASIC 68K R2.8-64KB\n");
     printf("EHBASIC             start EhBASIC\n");
     printf("TRANSFER [slot]     receive a payload into an A: slot (0-3)\n");
     printf("A: / B:             switch the current drive\n");
     printf("HELP                this list\n");
-    printf("Names: NAME, A:NAME, B:NAME, slot number. Bare names read\n");
-    printf("the current drive first, then the other drive. Writes go\n");
-    printf("to A: only; a bare write name at B> is a write-protect error.\n");
+    printf("A NAME.COM file runs by name: MSBASIC, B:MSBASIC or\n");
+    printf("MSBASIC.COM all start it. Inside BASIC, SYSTEM returns\n");
+    printf("to this prompt. Names: NAME, A:NAME, B:NAME, slot number.\n");
+    printf("Bare names read the current drive first, then the other\n");
+    printf("drive. Writes go to A: only; a bare write name at B> is a\n");
+    printf("write-protect error.\n");
 }
 
 /* Read one line (CR/LF terminated, CR skipped).  Returns false
@@ -781,29 +861,16 @@ static void verb_transfer(const ms_cmd_t *cmd) {
     transfer_to(slot);
 }
 
-static char uu_enc(int v) {
-    return v == 0 ? '`' : (char)(v + 32);
-}
-
 static void dump_slot(uint32_t s) {
     const char *name = slot_name_len[s] ? slot_name[s] : "file";
     printf("%lu %04X %s\n", (unsigned long)slot_wp[s], slot_sum[s], name);
     printf("begin 644 %s\n", name);
-    for (uint32_t i = 0; i < slot_wp[s]; i += 45) {
+    char line[62];
+    for (uint32_t i = 0; i < slot_wp[s]; i += 45u) {
         uint32_t chunk = slot_wp[s] - i;
-        if (chunk > 45) chunk = 45;
-        putchar(uu_enc((int)chunk));
-        for (uint32_t j = 0; j < chunk; j += 3) {
-            uint8_t g[3] = {0, 0, 0};
-            for (uint32_t t = 0; t < 3 && j + t < chunk; t++) {
-                g[t] = slot_data[s][i + j + t];
-            }
-            putchar(uu_enc(g[0] >> 2));
-            putchar(uu_enc(((g[0] & 3) << 4) | (g[1] >> 4)));
-            putchar(uu_enc(((g[1] & 15) << 2) | (g[2] >> 6)));
-            putchar(uu_enc(g[2] & 63));
-        }
-        putchar('\n');
+        if (chunk > 45u) chunk = 45u;
+        ms_uu_encode_line(slot_data[s] + i, chunk, line);
+        printf("%s\n", line);
     }
     printf("`\nend\n");
 }
@@ -920,7 +987,16 @@ int main() {
         // EHBASIC 動詞で起動し、ファイル管理動詞は RESET
         // 保持のまま core0 で実行する。ソフト復帰 (停止
         // メニュー R) ではカレントドライブは A: に戻る。
-        bool use_msbasic = false;
+        /* Launch selection: kind 0 = MS-BASIC image, 1 =
+         * EhBASIC image, 2 = a NAME.COM slot's bytes (DOS
+         * launch by name; any resolved .COM runs, so a
+         * non-image file can crash the CPU -- the halt
+         * menu is the recovery). */
+        int launch_kind = 0;
+        const uint8_t *launch_data = NULL;
+        uint32_t launch_len = 0;
+        uint16_t launch_sum = 0;
+        char launch_name[24] = "";
         bool chosen = false;
         int cur_drive = 1;
         while (!chosen) {
@@ -968,18 +1044,52 @@ int main() {
             case MS_V_HELP:
                 print_help();
                 break;
+            case MS_V_DUMP:
+                if (cmd.nargs < 1) printf("Required parameter missing\n");
+                else if (cmd.nargs > 1) printf("Too many parameters\n");
+                else verb_dump(&cmd, cur_drive);
+                break;
             case MS_V_BASIC:
-                use_msbasic = true;
+                launch_kind = 0;
                 chosen = true;
                 break;
             case MS_V_EHBASIC:
-                use_msbasic = false;
+                launch_kind = 1;
                 chosen = true;
                 break;
             case MS_V_TRANSFER:
                 if (cmd.nargs > 1) printf("Too many parameters\n");
                 else verb_transfer(&cmd);
                 break;
+            case MS_V_UNKNOWN: {
+                /* DOS fallback: NAME / B:NAME / NAME.COM
+                 * launches the resolved .COM slot's bytes.
+                 * Arguments are a Bad command (no command
+                 * tail in this subset). */
+                uint32_t pslot;
+                ms_view_t v[SLOT_TOTAL];
+                build_views(v);
+                bool launched = false;
+                if (cmd.nargs == 0 && !cmd.verb_too_long &&
+                    ms_resolve_program(v, SLOT_VALID, SLOT_A_COUNT,
+                                       cmd.verb_tok, cur_drive,
+                                       &pslot) == MS_OK) {
+                    uint32_t plen = 0;
+                    const uint8_t *pp = slotdev_data_ptr(pslot, &plen);
+                    if (pp && plen <= MEMORY_SIZE) {
+                        launch_kind = 2;
+                        launch_data = pp;
+                        launch_len = plen;
+                        launch_sum = slot_sum[pslot];
+                        slot_disp_name(pslot, launch_name,
+                                       sizeof launch_name);
+                        chosen = true;
+                        launched = true;
+                    }
+                }
+                if (!launched) printf("Bad command or file name\n");
+                break;
+            }
             default:
                 printf("Bad command or file name\n");
                 break;
@@ -1011,13 +1121,17 @@ int main() {
         // Clear first so a soft-returned session sees the
         // same zeroed RAM as a cold boot.
         memset(memory, 0, MEMORY_SIZE);
-        if (use_msbasic) {
+        if (launch_kind == 0) {
             load_to_memory(memory, MSBASIC68K, msbasic68k_size, 0x0000);
             printf("MS-BASIC 68K R2.8-64KB loaded to memory (size=%d bytes, sum=%u)\n",
                    msbasic68k_size, (unsigned)MSBASIC68K_BSD_SUM);
-        } else {
+        } else if (launch_kind == 1) {
             load_to_memory(memory, EhBASIC, ehbasic_size, 0x0000);
             printf("EhBASIC loaded to memory (size=%d bytes)\n", ehbasic_size);
+        } else {
+            load_to_memory(memory, launch_data, launch_len, 0x0000);
+            printf("%s loaded to memory (size=%u bytes, sum=%04X)\n",
+                   launch_name, (unsigned)launch_len, launch_sum);
         }
 
         printf("RESET-OFF\n");
@@ -1033,6 +1147,14 @@ int main() {
         for (int i = 0; i < 200 && emu_flg; i++) {
             sleep_ms(10);
         }
-        halt_menu();  // R returns here; loop back to the boot menu
+        if (slotdev_exit_requested()) {
+            // BASIC SYSTEM: skip the halt menu and return
+            // straight to the shell prompt (the loop top
+            // resets the session and the drive to A:; A:
+            // contents are preserved).
+            printf("SYSTEM: returning to shell..\n");
+        } else {
+            halt_menu();  // R returns here; loop back to the shell
+        }
     }
 }

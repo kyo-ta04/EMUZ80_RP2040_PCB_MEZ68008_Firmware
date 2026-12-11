@@ -34,17 +34,21 @@ A>
 
 - `BASIC` で MS-BASIC 68K R2.8-64KB を起動
 - `EHBASIC` で EhBASIC を起動（従来どおり）
+- `.COM` ファイルは名前で起動できます（DOS 式）：
+  `MSBASIC`、`B:MSBASIC`、`MSBASIC.COM` はいずれも
+  MSBASIC.COM を起動します（下記）
 - `TRANSFER` で A: スロットへの転送（下記）
-- `DIR` / `COPY` / `DEL` / `REN` / `TYPE` / `HELP` は
-  ミニシェルのファイル管理動詞（下記）
+- `DIR` / `COPY` / `DEL` / `REN` / `TYPE` / `DUMP` /
+  `HELP` はミニシェルのファイル管理動詞（下記）
 - `A:` / `B:` とだけ打つとカレントドライブが切り替わり、
   プロンプトも `A>` / `B>` に変わります
-- 知らないコマンドは `Bad command or file name` と出ます
+- 動詞でも `.COM` でもないコマンドは
+  `Bad command or file name` と出ます
 
 MS-BASIC 68K を選ぶと、ロードログの後にこう出ます：
 
 ```
-MS-BASIC 68K R2.8-64KB loaded to memory (size=29422 bytes, sum=19318)
+MS-BASIC 68K R2.8-64KB loaded to memory (size=29424 bytes, sum=13135)
 ### MS-BASIC 68K ###
 COPYRIGHT 1977 BY MICROSOFT CO.
 PORTED FROM 6502 TO MC68000
@@ -57,10 +61,12 @@ READY.
 変わります。）`READY.` が出たら普通の BASIC として
 使えます。
 
-終了は `SYSTEM` 文でリセットベクタへ戻ります（バナーが
-再表示されます。シェルへは戻りません）。シェルへ
-戻りたい時は `Ctrl + \` でファームウェアを止めてから、
-下記の停止メニューで `R` を押します。`R` はチップの
+終了は `SYSTEM` 文です。`SYSTEM: returning to shell..`
+と出てシェルプロンプト `A>` へ戻ります（カレント
+ドライブは A: に戻り、A: スロットの中身は保持され
+ます）。バナーは再表示されません。もう一つの戻り方は
+`Ctrl + \` でファームウェアを止めてから、下記の停止
+メニューで `R` を押す形です。`R` はチップの
 リセットではなくシェルプロンプトへの復帰で（カレント
 ドライブは A: に戻ります）、USB 接続は
 切れず、A: スロットの中身も保持されます（EhBASIC と
@@ -115,11 +121,12 @@ B: カタログ（0.05 収録）：
 | 5 | MIDSOAK.BAS | 2294 | 815D |
 | 6 | S7PROBE.BAS | 199 | 7210 |
 | 7 | EHBASIC.COM | 16384 | 090C |
-| 8 | MSBASIC.COM | 29422 | 4B76 |
+| 8 | MSBASIC.COM | 29424 | 334F |
 
 EHBASIC.COM / MSBASIC.COM は焼き込んだ BASIC 像そのもの
 です（DIR / FILES に表示されます）。シェルの `BASIC` /
-`EHBASIC` コマンドが起動するのはこの像です。BASIC の
+`EHBASIC` コマンドが起動するのはこの像で、名前での
+起動（`MSBASIC` 等）でも同じ像が立ち上がります。BASIC の
 `LOAD "B:MSBASIC.COM"` のような読み込みは意味を持ち
 ません（プログラムテキストではないため `?FC ERROR`
 になります）。COPY で A: へ複写してダンプ照合に使う
@@ -135,8 +142,9 @@ EHBASIC.COM / MSBASIC.COM は焼き込んだ BASIC 像そのもの
 起動時の `A>` プロンプトがミニシェルです。BASIC を
 起動しなくても、A: / B: スロットの確認と整理が
 できます。コマンドは行入力で、動詞は大文字小文字を
-問いません。実行（RUN）動詞はありません。プログラムの
-実行は BASIC の中で `LOAD` → `RUN` してください。
+問いません。BASIC プログラムの実行は BASIC の中で
+`LOAD` → `RUN` してください。`.COM` ファイル（CPU 像）
+は名前で起動できます（下記）。
 
 | コマンド | 引数 | 動作 |
 |---|---|---|
@@ -145,6 +153,7 @@ EHBASIC.COM / MSBASIC.COM は焼き込んだ BASIC 像そのもの
 | `DEL` | ファイル | A: ファイルの削除（確認あり） |
 | `REN` | 旧名、新名 | A: ファイルの改名（無名スロットへの名前付けも可） |
 | `TYPE` | ファイル | 内容をテキスト表示（23行ごとに `-- More --`、ESC で中断） |
+| `DUMP`（`PUNCH`） | ファイル | 内容を uuencode テキストで出力（PC へ取り出し。下記） |
 | `BASIC` | — | MS-BASIC 68K R2.8-64KB を起動 |
 | `EHBASIC` | — | EhBASIC を起動 |
 | `TRANSFER` | スロット番号（省略可） | A: スロットへの転送（下記） |
@@ -185,9 +194,66 @@ COPY の上書きと DEL は `... (Y/N)?` の確認が出ます
 `Too many parameters`）。BASIC の `?FC ERROR` とは
 別体系です。
 
-TYPE は生バイトをそのまま出します。バイナリファイルの
-取り出しには停止メニューのダンプ（uuencode）を使って
-ください。
+TYPE は生バイトをそのまま出します。ファイルの取り出し
+（PC への保存）には DUMP を使ってください。
+
+### .COM の名前起動
+
+動詞に一致しない行は、DOS と同じく `.COM` ファイルの
+起動として解釈されます：
+
+- `MSBASIC` / `B:MSBASIC` / `MSBASIC.COM` / `B:MSBASIC.COM`
+  はいずれも MSBASIC.COM を起動します（拡張子なしは
+  `.COM` を補います）
+- 裸の名前はカレントドライブから探し、無ければもう
+  一方へフォールバックします。明示のドライブはその
+  ドライブだけを探します
+- `.COM` 以外の拡張子（`FOO.BAS` 等）、見つからない
+  名前、引数付きの行（コマンドテールは非対応）は
+  `Bad command or file name` です
+
+起動はスロットのバイト列を CPU 像としてメモリ先頭へ
+置いて実行する形です。A: へ複写した `.COM` も起動
+できます（`COPY B:MSBASIC.COM` の後 `MSBASIC` は A: の
+複写が立ち上がります）。像でないファイル（テキスト等）
+を `.COM` 名で起動すると CPU が暴走します。その場合は
+`Ctrl + \` の停止メニューで `R` を押して戻ってください。
+
+### DUMP（PUNCH）
+
+`DUMP ファイル` はスロットの内容を uuencode テキスト
+で出力します（紙テープのパンチに相当）：
+
+```
+A>DUMP ASCIIART.BAS
+begin 644 ASCIIART.BAS
+M,3`@1D]2(%D]+3$R(%1/(#$R#0HR,"!&3U(@6#TM,SD@5$\@,SD-"C,P($-8
+...
+`
+end
+```
+
+名前の解決は TYPE と同じです（裸名はカレントドライブ
+優先、`.COM` も出せます）。ページングはありません。
+行の合間に ESC / Ctrl-C を押すと中止します（ダンプ中に
+打った次のコマンドは保持されます）。
+
+PC 側の取り出し手順：
+
+1. ターミナルで受信ログを開始する（Tera Term なら
+   ログをバイナリで保存）
+2. `DUMP ファイル名` を実行する
+3. ログから `begin 644 ...` から `end` までを取り出し、
+   uudecode する（PC の `uudecode` コマンド、または
+   Python の `uu` モジュール等）
+4. 復号したファイルがスロットのバイト列そのものです
+   （BASIC の SAVE 形式は CRLF テキストなので、そのまま
+   マスターとして使えます）
+
+TRANSFER のペイロード形式とは別物です（DUMP 出力は
+バイト数・sum のヘッダ行を持ちません。PC へ戻す時は
+`tools/mkpayload.py` でペイロード形式に包んでから
+TRANSFER してください）。
 
 使用例：
 
@@ -200,7 +266,7 @@ ASCIIART.BAS         314 R- D05D  4
 MIDSOAK.BAS         2294 R- 815D  5
 S7PROBE.BAS          199 R- 7210  6
 EHBASIC.COM        16384 R- 090C  7
-MSBASIC.COM        29422 R- 4B76  8
+MSBASIC.COM        29424 R- 334F  8
 5 file(s)
 B>COPY ASCIIART.BAS
 1 file(s) copied
