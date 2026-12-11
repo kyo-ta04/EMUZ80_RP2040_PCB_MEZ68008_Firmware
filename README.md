@@ -13,8 +13,10 @@
 - RP2040 が 64KB RAM と MC6850 互換 ACIA (0xE000/0xE001) をエミュレート
 - RP2040 デュアルコア + 直接 SIO アクセスによる高速バスエミュレーション
 - USB CDC (stdio_usb) 経由でシリアルをブリッジ
-- EhBASIC (Enhanced 68k BASIC v3.54) と MS-BASIC 68K のデュアルブート（起動時にキーで選択）
-- MS-BASIC 68K は Microsoft の 6502 版 BASIC 公式ソース (MIT) の MC68000 移植（詳細は [MANUAL.md](MANUAL.md)）
+- 起動時は DOS 式プロンプト `A>` / `B>` のミニシェル（0.05）。EhBASIC (Enhanced 68k BASIC v3.54) と MS-BASIC 68K 64K をコマンドで起動
+- MS-BASIC 68K は Microsoft の 6502 版 BASIC 公式ソース (MIT) の MC68000 移植（R2.8 ツリーの 64K config、像ピン 29424 バイト / BSD sum 13135。詳細は [MANUAL.md](MANUAL.md)）
+- スロット装置（$E010–$E01B）：A: は SRAM スロット 4 個 × 32KB（揮発）、B: は FLASH 焼き込みカタログ（読取専用）。BASIC の LOAD / SAVE / FILES / OPEN 系が使える
+- ミニシェル動詞：DIR / COPY / DEL / REN / TYPE / DUMP（PUNCH）/ HELP / BASIC / EHBASIC / TRANSFER。`.COM` は名前で起動可（`MSBASIC`、`B:MSBASIC` 等）。BASIC の `SYSTEM` 文でシェルへ戻る
 - システムクロック 過電圧オーバークロック対応（デフォルト 288MHz）
 - PWM による CPU クロック出力（デフォルト 10MHz）
 
@@ -68,12 +70,24 @@ ninja   # または make
 
 1. ファームウェアを書き込む
 2. USB シリアルでターミナル接続（例: Tera Term, PuTTY, minicom）
-3. 起動時に選択メニューが出るので、キーを押して BASIC を選ぶ
-   - `1` またはその他のキー: EhBASIC
-   - `2`: MS-BASIC 68K
-4. 選んだ BASIC が起動します
+3. 起動するとミニシェルのプロンプト `A>` が出ます
+   - `BASIC` または `MSBASIC`（`B:MSBASIC`、`MSBASIC.COM` でも可）: MS-BASIC 68K 64K を起動
+   - `EHBASIC`: EhBASIC を起動
+   - `DIR` でファイル一覧、`B:` / `A:` でカレントドライブ切替（プロンプトが `B>` / `A>` に変わる）
+   - `HELP` でコマンド一覧
+4. BASIC が起動したら通常の BASIC として使えます
 
-**終了方法**: `Ctrl + \` (0x1C) を送信
+B: カタログ（0.05 収録）：
+
+| スロット | 名前 | サイズ | sum |
+|---|---|---|---|
+| 4 | ASCIIART.BAS | 314 | D05D |
+| 5 | EHBASIC.COM | 16384 | 090C |
+| 6 | MSBASIC.COM | 29424 | 334F |
+
+**BASIC の終了方法**: MS-BASIC 68K では `SYSTEM` 文でシェルへ戻ります（A: スロットの中身は保持）。もう一つの戻り方は `Ctrl + \` (0x1C) で停止メニューを出し、`R` でシェルへ復帰する形です（USB 接続と A: の中身は保持されます）。
+
+ファイルの出し入れは、シェルの `TRANSFER`（PC → A: スロット）と `DUMP`（スロット → PC、uuencode テキスト）で行います。手順の詳細は [MANUAL.md](MANUAL.md) を参照してください。
 
 ### 設定変更（上級者向け）
 `EMUZ80_RP2040_PCB_MEZ68008_Firmware.c` 冒頭の
@@ -93,11 +107,15 @@ float desired_freq = 10000000.0f;    // CLK周波数
 
 ## ファイル構成
 
-- `EMUZ80_RP2040_PCB_MEZ68008_Firmware.c` - メイン（C言語版 / 推奨）
+- `EMUZ80_RP2040_PCB_MEZ68008_Firmware.c` - メイン（C言語版 / 推奨。ミニシェルのグルー部を含む）
 - `EMUZ80_RP2040_PCB_MEZ68008_Firmware.py` - MicroPython 参考実装
+- `slotdev.h` - スロット装置（$E010–$E01B、A: 4×32KB SRAM ＋ B: カタログ）
+- `minishell.h` - ミニシェルの純粋部（コマンド解析・名前解決・DIR 整形・uuencode）
+- `flash_catalog.h` - B: カタログ（生成物。`tools/gen_catalog.py` で再生成）
 - `ehbasic.c` / `ehbasic.h` - EhBASIC イメージ
-- `msbasic68k.c` / `msbasic68k.h` - MS-BASIC 68K イメージ
-- `MANUAL.md` - MS-BASIC 68K 簡易説明書
+- `msbasic68k.c` / `msbasic68k.h` - MS-BASIC 68K 64K イメージ（29424 バイト / BSD sum 13135。`tools/gen_image.py` で再生成）
+- `tools/` - 生成器（gen_image / gen_catalog / mkpayload）とホストテスト（slotdev_host_test.c、minishell_host_test.c。Pico SDK なしで `gcc -I. tools/*_host_test.c` で実行可）
+- `MANUAL.md` - MS-BASIC 68K 簡易説明書（ミニシェル・スロット装置の利用法）
 - `msbasic68k/` - MS-BASIC 68K のソース一式（凍結スナップショット、ビルド方法は同フォルダの README）
 - `CMakeLists.txt` - Pico SDK 用ビルド設定
 

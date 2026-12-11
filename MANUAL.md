@@ -4,6 +4,12 @@
 **MS-BASIC 68K 64K** を選べます。この説明書は MS-BASIC 68K
 側のものです。
 
+BASIC 言語そのものの詳しい説明書は、msbasic-68k リポの
+`mez64k-release/msbasic68k-64k-manual-2026-12-12.md`
+（MS-BASIC 68K 64K 版説明書）にあります。本書は
+ファームウェア側（シェル・スロット装置・転送）の
+簡易説明です。
+
 MS-BASIC 68K は、Microsoft が MIT ライセンスで公開した
 6502 版 BASIC 公式ソースを MC68000 へ移植したもの
 （R2.8 ツリーの 64K config）で、公式 6502 版の出力と
