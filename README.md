@@ -69,6 +69,7 @@ ninja   # または make
 ## 使い方
 
 1. ファームウェアを書き込む
+   - `EMUZ80_RP2040_68008_MSBAS.uf2` または `EMUZ80_RP2040_68008_10MHz.uf2`
 2. USB シリアルでターミナル接続（例: Tera Term, PuTTY, minicom）
 3. 起動するとミニシェルのプロンプト `A>` が出ます
    - `BASIC` または `MSBASIC`（`B:MSBASIC`、`MSBASIC.COM` でも可）: MS-BASIC 68K 64K を起動
