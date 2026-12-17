@@ -155,11 +155,11 @@ int main(void) {
     read_name(nm);
     CHECK(strcmp(nm, "MSBASIC.COM") == 0, "slot6 name MSBASIC.COM");
     len = slotdev_read(4) | (slotdev_read(5) << 8) | (slotdev_read(6) << 16);
-    CHECK(len == 29424, "slot6 LEN = 29424");
+    CHECK(len == 28970, "slot6 LEN = 28970");
     ncmd(5);
     got = (uint16_t)(slotdev_read(9) | (slotdev_read(10) << 8));
-    CHECK(got == 0x334F && got == MSBASIC68K_BSD_SUM,
-          "slot6 CMD5 sum 334F");
+    CHECK(got == 0x0BFD && got == MSBASIC68K_BSD_SUM,
+          "slot6 CMD5 sum 0BFD");
     cmd(1);
     n = read_all(buf, sizeof buf);
     CHECK(n == 64 && memcmp(buf, MSBASIC68K, 64) == 0 &&
@@ -169,10 +169,10 @@ int main(void) {
     CHECK(slotdev_copy_to_a(0, 6, NULL), "copy MSBASIC.COM B:->A: ok");
     sel(0);
     len = slotdev_read(4) | (slotdev_read(5) << 8) | (slotdev_read(6) << 16);
-    CHECK(len == 29424, "copy MSBASIC.COM LEN = 29424");
+    CHECK(len == 28970, "copy MSBASIC.COM LEN = 28970");
     ncmd(5);
     got = (uint16_t)(slotdev_read(9) | (slotdev_read(10) << 8));
-    CHECK(got == 0x334F, "copy MSBASIC.COM sum equals catalog");
+    CHECK(got == 0x0BFD, "copy MSBASIC.COM sum equals catalog");
     read_name(nm);
     CHECK(strcmp(nm, "MSBASIC.COM") == 0, "copy MSBASIC.COM name");
     cmd(1);
@@ -291,7 +291,7 @@ int main(void) {
           "data_ptr A: bytes");
     CHECK(slotdev_read(0) == ' ', "data_ptr leaves RP unmoved");
     tp = slotdev_data_ptr(6, &tlen);
-    CHECK(tp && tlen == 29424 && tp == MSBASIC68K, "data_ptr B: length");
+    CHECK(tp && tlen == 28970 && tp == MSBASIC68K, "data_ptr B: length");
     CHECK(slotdev_data_ptr(99, &tlen) == NULL, "data_ptr bad slot NULL");
 
     /* DEL path (clear_a): name resolution gone afterwards. */

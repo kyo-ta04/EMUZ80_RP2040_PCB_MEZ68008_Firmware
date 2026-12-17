@@ -32,7 +32,7 @@ static int fails;
  *   3 EMPTY.BAS    0 RW        (named empty)
  *   4 ASCIIART.BAS 314 R- D05D
  *   5 EHBASIC.COM 16384 R- 090C
- *   6 MSBASIC.COM 29424 R- 334F
+ *   6 MSBASIC.COM 28970 R- 0BFD
  */
 static ms_view_t V[NV] = {
     { "ART.BAS",      7,  314, 0xD05D, true  },
@@ -41,7 +41,7 @@ static ms_view_t V[NV] = {
     { "EMPTY.BAS",    9,    0, 0x0000, true  },
     { "ASCIIART.BAS", 12, 314, 0xD05D, false },
     { "EHBASIC.COM",  11, 16384, 0x090C, false },
-    { "MSBASIC.COM",  11, 29424, 0x334F, false },
+    { "MSBASIC.COM",  11, 28970, 0x0BFD, false },
 };
 
 static ms_err_t parse(const char *s, ms_spec_t *sp) {
@@ -242,7 +242,7 @@ int main(void) {
           strcmp(row, "EHBASIC.COM        16384 R- 090C  5") == 0,
           "dir row EHBASIC.COM slot 5");
     CHECK(ms_format_dir_row(row, sizeof row, V, 6) == 35 &&
-          strcmp(row, "MSBASIC.COM        29424 R- 334F  6") == 0,
+          strcmp(row, "MSBASIC.COM        28970 R- 0BFD  6") == 0,
           "dir row MSBASIC.COM slot 6");
 
     /* --- command-line parsing (A> / B> face) --- */
@@ -406,7 +406,7 @@ int main(void) {
               MS_NOT_FOUND,
           "prog 13-char dotless name cannot fit .COM");
     /* A: copy shadows B: at A>, B: wins at B>. */
-    V[1].name = "MSBASIC.COM"; V[1].name_len = 11; V[1].len = 29424;
+    V[1].name = "MSBASIC.COM"; V[1].name_len = 11; V[1].len = 28970;
     CHECK(ms_resolve_program(V, NV, AC, "MSBASIC", 1, &slot) == MS_OK &&
           slot == 1, "prog A: copy shadows at A>");
     CHECK(ms_resolve_program(V, NV, AC, "MSBASIC", 2, &slot) == MS_OK &&

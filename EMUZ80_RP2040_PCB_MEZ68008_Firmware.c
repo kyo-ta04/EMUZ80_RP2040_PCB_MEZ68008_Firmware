@@ -19,6 +19,10 @@
  * BASIC SYSTEM は SYSCTL 終了要求でシェルへ戻る。
  * 詳細は minishell.h と MANUAL.md)。
  *
+ * 0.06: MS-BASIC 68K 像を R2.9-64KB REV.1
+ * (28970 bytes, BSD sum 3069) へ差し替え。
+ * USR ABI は破壊的変更 (shim なし、FAC 新配置)。
+ *
  * Author:  DragonBallEZ
  * License: MIT
  */
@@ -676,7 +680,7 @@ static void print_help(void) {
     printf("REN old new         rename an A: file\n");
     printf("TYPE file           display a file\n");
     printf("DUMP file           punch a file as uuencode text (alias PUNCH)\n");
-    printf("BASIC               start MS-BASIC 68K R2.8-64KB\n");
+    printf("BASIC               start MS-BASIC 68K R2.9-64KB\n");
     printf("EHBASIC             start EhBASIC\n");
     printf("TRANSFER [slot]     receive a payload into an A: slot (0-3)\n");
     printf("A: / B:             switch the current drive\n");
@@ -920,7 +924,7 @@ int main() {
     stdio_init_all();
     sleep_ms(2000);
 
-    printf("EMUZ80_RP2040 MEZ68008 - 0.05\n");
+    printf("EMUZ80_RP2040 MEZ68008 - 0.06\n");
     if (clock_ok) {
         printf("sysclk %0.3fMHz\n", target_khz / 1000.0f);
     } else {
@@ -1123,7 +1127,7 @@ int main() {
         memset(memory, 0, MEMORY_SIZE);
         if (launch_kind == 0) {
             load_to_memory(memory, MSBASIC68K, msbasic68k_size, 0x0000);
-            printf("MS-BASIC 68K R2.8-64KB loaded to memory (size=%d bytes, sum=%u)\n",
+            printf("MS-BASIC 68K R2.9-64KB loaded to memory (size=%d bytes, sum=%u)\n",
                    msbasic68k_size, (unsigned)MSBASIC68K_BSD_SUM);
         } else if (launch_kind == 1) {
             load_to_memory(memory, EhBASIC, ehbasic_size, 0x0000);

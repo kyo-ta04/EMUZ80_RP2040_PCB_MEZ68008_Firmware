@@ -149,7 +149,7 @@ typedef enum {
     MS_V_TYPE,
     MS_V_DUMP,          /* uuencode dump (alias PUNCH) */
     MS_V_HELP,
-    MS_V_BASIC,         /* launch MS-BASIC 68K R2.8-64KB */
+    MS_V_BASIC,         /* launch MS-BASIC 68K R2.9-64KB */
     MS_V_EHBASIC,       /* launch EhBASIC */
     MS_V_TRANSFER,      /* payload receive into an A: slot */
     MS_V_DRIVESW,       /* "A:" / "B:" alone: switch drive */
