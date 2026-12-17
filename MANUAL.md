@@ -1,4 +1,4 @@
-# MS-BASIC for MEZ68008 簡易説明書（ファームウェア 0.06）
+# MS-BASIC for MEZ68008 簡易説明書（ファームウェア 0.07）
 
 このファームウェアはデュアルブートで、起動時に EhBASIC と
 **MS-BASIC 68K 64K** を選べます。この説明書は MS-BASIC 68K
@@ -12,7 +12,7 @@ BASIC 言語そのものの詳しい説明書は、msbasic-68k リポの
 
 MS-BASIC 68K は、Microsoft が MIT ライセンスで公開した
 6502 版 BASIC 公式ソースを MC68000 へ移植したもの
-（R2.9 ツリーの 64K config）で、公式 6502 版の出力と
+（R2.10 ツリーの 64K config）で、公式 6502 版の出力と
 バイト一致するまで検証してあります。
 
 0.04 で、$E010 帯の**スロット装置**（EMUC テープブロック
@@ -31,6 +31,21 @@ IF/WHILE の文字列条件は常に偽です（?TM にしない仕様）。
 64K 像はインタプリタのみで、EMUC 側 RVM の配置重なり
 （コンパイル版 INPUT/MKI$ 破損）の影響は受けていません。
 意味論・unit 形式は不変です。
+0.07 で、収録 MS-BASIC 68K 像を R2.10-64KB REV.1
+（29372 バイト / BSD sum 4646）へ差し替えました。
+R2.10「整理段」像への差し替えです：エラー入口表化、
+行検索の可変ステップ疎索引化（線形走査退役）、
+文字列 GC のアドレス窓分割収集化（原典方式退役）、
+型旗の単一型コード化（INT の FP 影遅延化）。
+意味論・unit 形式・BCOMP は不変、ASCIIART UNIT
+321/A63D 不変です。
+USR 境界契約は保持します（影実体化、USRTYP 鏡写し、
+FACTYP=1＋FACINT で INT 結果宣言）。ただし FACTYP
+セルは USR ABI 専用となり、式評価後に PEEK で
+読んでも直近の FAC 型は反映されません。
+速度は boss-compile −2.6%、ASCIIART は同一測定法で
+interp +1.4% / RVM +1.0% の微減速です（予測未達を
+受け入れ済み）。64K バナーは R2.10-64KB REV.1 です。
 
 ## 起動と選択
 
@@ -39,7 +54,7 @@ DOS 式のプロンプトを出します（スロット一覧は起動時には
 印字されません。`DIR` で表示できます）：
 
 ```
-EMUZ80_RP2040 MEZ68008 - 0.06
+EMUZ80_RP2040 MEZ68008 - 0.07
 ...
 A>
 ```
@@ -47,7 +62,7 @@ A>
 コマンドは行入力です（大文字小文字は問いません。BS で
 修正、ESC / Ctrl-C で行を中止して再プロンプト）：
 
-- `BASIC` で MS-BASIC 68K R2.9-64KB を起動
+- `BASIC` で MS-BASIC 68K R2.10-64KB を起動
 - `EHBASIC` で EhBASIC を起動（従来どおり）
 - `.COM` ファイルは名前で起動できます（DOS 式）：
   `MSBASIC`、`B:MSBASIC`、`MSBASIC.COM` はいずれも
@@ -63,11 +78,11 @@ A>
 MS-BASIC 68K を選ぶと、ロードログの後にこう出ます：
 
 ```
-MS-BASIC 68K R2.9-64KB loaded to memory (size=28970 bytes, sum=3069)
+MS-BASIC 68K R2.10-64KB loaded to memory (size=29372 bytes, sum=4646)
 ### MS-BASIC 68K ###
 COPYRIGHT 1977 BY MICROSOFT CO.
 PORTED FROM 6502 TO MC68000
-R2.9-64KB REV.1
+R2.10-64KB REV.1
 13312 BYTES FREE
 READY.
 ```
@@ -128,13 +143,13 @@ CLOSE #1
   収まります。32KB を超える書き込みは黙って切り捨て
   られます（EMUC の 1MB スロットと同じ既知の限界）。
 
-B: カタログ（0.06 収録）：
+B: カタログ（0.07 収録）：
 
 | スロット | 名前 | サイズ | sum |
 |---|---|---|---|
 | 4 | ASCIIART.BAS | 314 | D05D |
 | 5 | EHBASIC.COM | 16384 | 090C |
-| 6 | MSBASIC.COM | 28970 | 0BFD |
+| 6 | MSBASIC.COM | 29372 | 1226 |
 
 MIDSOAK.BAS と S7PROBE.BAS は 2026-12-11 にカタログから
 外しました。MIDSOAK は EMUC 級（128KB クラス）向けの
@@ -175,7 +190,7 @@ EHBASIC.COM / MSBASIC.COM は焼き込んだ BASIC 像そのもの
 | `REN` | 旧名、新名 | A: ファイルの改名（無名スロットへの名前付けも可） |
 | `TYPE` | ファイル | 内容をテキスト表示（23行ごとに `-- More --`、ESC で中断） |
 | `DUMP`（`PUNCH`） | ファイル | 内容を uuencode テキストで出力（PC へ取り出し。下記） |
-| `BASIC` | — | MS-BASIC 68K R2.9-64KB を起動 |
+| `BASIC` | — | MS-BASIC 68K R2.10-64KB を起動 |
 | `EHBASIC` | — | EhBASIC を起動 |
 | `TRANSFER` | スロット番号（省略可） | A: スロットへの転送（下記） |
 | `A:` / `B:` | — | カレントドライブ切替（プロンプトが変わる） |
@@ -285,7 +300,7 @@ A>B:
 B>DIR
 ASCIIART.BAS         314 R- D05D  4
 EHBASIC.COM        16384 R- 090C  5
-MSBASIC.COM        28970 R- 0BFD  6
+MSBASIC.COM        29372 R- 1226  6
 3 file(s)
 B>COPY ASCIIART.BAS
 1 file(s) copied
@@ -433,7 +448,7 @@ EMUC 用プログラムの $80E001 のようなアドレス直書きは
   （MIDSOAK は約21分・無出力の長時間テストです）。
 
 ---
-素性：MS-BASIC 68K 64K Rev.1（R2.9 土台、r28-64k
+素性：MS-BASIC 68K 64K Rev.1（R2.10 土台、r28-64k
 ターゲット）。像の生成は `tools/gen_image.py`、カタログ
 生成は `tools/gen_catalog.py`、スロット装置の仕様は
 `slotdev.h` の冒頭コメントが正本です。
