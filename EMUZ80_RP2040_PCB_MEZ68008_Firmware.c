@@ -42,6 +42,13 @@
  * 単体では影響なし。MKF$/CVF は packed 5B 維持、
  * 1 行 255 字仕様は維持。
  *
+ * 0.09: MS-BASIC 68K 像を R2.12a-64KB REV.1
+ * (29340 bytes, BSD sum 29428) へ差し替え。
+ * R2.12a 潜在バグ修正 (SUBBUF ガード: 次元 16 以上
+ * ?BS / 添字入れ子 9 段以上 ?OM、無効スロット
+ * LOAD/OPEN ?FC、SAVE 容量超過切り捨て ?FC)。
+ * 通常プログラムの意味論・unit 形式は不変。
+ *
  * Author:  DragonBallEZ
  * License: MIT
  */
@@ -943,7 +950,7 @@ int main() {
     stdio_init_all();
     sleep_ms(2000);
 
-    printf("EMUZ80_RP2040 MEZ68008 - 0.08\n");
+    printf("EMUZ80_RP2040 MEZ68008 - 0.09\n");
     if (clock_ok) {
         printf("sysclk %0.3fMHz\n", target_khz / 1000.0f);
     } else {

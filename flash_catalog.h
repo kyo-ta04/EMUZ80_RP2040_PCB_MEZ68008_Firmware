@@ -36,7 +36,7 @@ static const uint8_t flash_catalog_data_0[314] = {
 /* EHBASIC.COM: 16384 bytes, sum 090C, master ehbasic.c */
 extern const uint8_t EhBASIC[];
 
-/* MSBASIC.COM: 29276 bytes, sum 8740, master msbasic68k.c */
+/* MSBASIC.COM: 29340 bytes, sum 72F4, master msbasic68k.c */
 extern const uint8_t MSBASIC68K[];
 
 typedef struct {
@@ -49,7 +49,7 @@ typedef struct {
 static const flash_catalog_entry_t flash_catalog[FLASH_CATALOG_COUNT] = {
     { "ASCIIART.BAS", flash_catalog_data_0, 314u, 0xD05Du },
     { "EHBASIC.COM", EhBASIC, 16384u, 0x090Cu },
-    { "MSBASIC.COM", MSBASIC68K, 29276u, 0x8740u },
+    { "MSBASIC.COM", MSBASIC68K, 29340u, 0x72F4u },
 };
 
 #endif /* FLASH_CATALOG_H */

@@ -1,4 +1,4 @@
-# MS-BASIC for MEZ68008 簡易説明書（ファームウェア 0.08）
+# MS-BASIC for MEZ68008 簡易説明書（ファームウェア 0.09）
 
 このファームウェアはデュアルブートで、起動時に EhBASIC と
 **MS-BASIC 68K 64K** を選べます。この説明書は MS-BASIC 68K
@@ -59,6 +59,15 @@ MBC1 → MBC2 化は 64K インタプリタ単体では影響が
 MKF$/CVF は packed 5B 形式を維持し、1 行 255 字仕様も
 維持します。トークン $FE は拡張接頭として予約宣言
 しました。64K バナーは R2.12-64KB REV.1 です。
+0.09 で、収録像を R2.12a-64KB REV.1（29340 バイト /
+BSD sum 29428）へ差し替えました。R2.12a は潜在バグ
+修正です：配列次元 16 以上は `?BS`、添字入れ子 9 段
+以上は `?OM`（修正前は静かにワークスペースを壊した）、
+無効スロットへの LOAD/OPEN は `?FC`（修正前は直前の
+スロットを読んだ）、SAVE がスロット容量を超えたら
+名前登録を取り消して `?FC`（修正前は黙って切り捨て）。
+通常プログラムの意味論は不変です。64K バナーは
+R2.12a-64KB REV.1 です。
 
 ## 起動と選択
 
@@ -67,7 +76,7 @@ DOS 式のプロンプトを出します（スロット一覧は起動時には
 印字されません。`DIR` で表示できます）：
 
 ```
-EMUZ80_RP2040 MEZ68008 - 0.08
+EMUZ80_RP2040 MEZ68008 - 0.09
 ...
 A>
 ```
@@ -75,7 +84,7 @@ A>
 コマンドは行入力です（大文字小文字は問いません。BS で
 修正、ESC / Ctrl-C で行を中止して再プロンプト）：
 
-- `BASIC` で MS-BASIC 68K R2.12-64KB を起動
+- `BASIC` で MS-BASIC 68K R2.12a-64KB を起動
 - `EHBASIC` で EhBASIC を起動（従来どおり）
 - `.COM` ファイルは名前で起動できます（DOS 式）：
   `MSBASIC`、`B:MSBASIC`、`MSBASIC.COM` はいずれも
@@ -91,11 +100,11 @@ A>
 MS-BASIC 68K を選ぶと、ロードログの後にこう出ます：
 
 ```
-MS-BASIC 68K R2.12-64KB loaded to memory (size=29276 bytes, sum=34624)
+MS-BASIC 68K R2.12a-64KB loaded to memory (size=29340 bytes, sum=29428)
 ### MS-BASIC 68K ###
 COPYRIGHT 1977 BY MICROSOFT CO.
 PORTED FROM 6502 TO MC68000
-R2.12-64KB REV.1
+R2.12a-64KB REV.1
 13312 BYTES FREE
 READY.
 ```
@@ -153,16 +162,18 @@ CLOSE #1
   なら自動で巻き戻して再試行します（最大4試行）。
 - A: スロットは 32KB です。64K 機で作れるプログラムの
   SAVE 長は現実的には約 13KB 級までなので、通常は
-  収まります。32KB を超える書き込みは黙って切り捨て
-  られます（EMUC の 1MB スロットと同じ既知の限界）。
+  収まります。SAVE が 32KB を超えたら名前登録を
+  取り消して `?FC ERROR` になります（R2.12a）。
+  PRINT # 等のチャンネル書込みの容量超過は従来どおり
+  確認されません。
 
-B: カタログ（0.08 収録）：
+B: カタログ（0.09 収録）：
 
 | スロット | 名前 | サイズ | sum |
 |---|---|---|---|
 | 4 | ASCIIART.BAS | 314 | D05D |
 | 5 | EHBASIC.COM | 16384 | 090C |
-| 6 | MSBASIC.COM | 29276 | 8740 |
+| 6 | MSBASIC.COM | 29340 | 72F4 |
 
 MIDSOAK.BAS と S7PROBE.BAS は 2026-12-11 にカタログから
 外しました。MIDSOAK は EMUC 級（128KB クラス）向けの
@@ -313,7 +324,7 @@ A>B:
 B>DIR
 ASCIIART.BAS         314 R- D05D  4
 EHBASIC.COM        16384 R- 090C  5
-MSBASIC.COM        29276 R- 8740  6
+MSBASIC.COM        29340 R- 72F4  6
 3 file(s)
 B>COPY ASCIIART.BAS
 1 file(s) copied
