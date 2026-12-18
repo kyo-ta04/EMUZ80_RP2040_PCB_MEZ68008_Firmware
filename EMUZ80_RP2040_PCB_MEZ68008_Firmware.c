@@ -31,6 +31,17 @@
  * 保持するが、FACTYP セルは USR ABI 専用となり、式
  * 評価後に PEEK で読んでも直近の FAC 型は反映されない。
  *
+ * 0.08: MS-BASIC 68K 像を R2.12-64KB REV.1
+ * (29276 bytes, BSD sum 34624) へ差し替え。
+ * R2.11 取り込み (0.08 提案) は未実施のまま飛ばし、
+ * 未使用の次 rev として 0.08 を使う。R2.12「整理段」
+ * (FOR/WHILE フレーム・一時記述子・TEMPF/RNDX の
+ * FAC 像整形、GOSUB marker 廃止、FAC 文字列像化) に
+ * 加え、文字列 255 文字上限を撤廃 (上限 65,535、
+ * 意味論変更)。unit 形式 MBC2 化は 64K インタプリタ
+ * 単体では影響なし。MKF$/CVF は packed 5B 維持、
+ * 1 行 255 字仕様は維持。
+ *
  * Author:  DragonBallEZ
  * License: MIT
  */
@@ -688,7 +699,7 @@ static void print_help(void) {
     printf("REN old new         rename an A: file\n");
     printf("TYPE file           display a file\n");
     printf("DUMP file           punch a file as uuencode text (alias PUNCH)\n");
-    printf("BASIC               start MS-BASIC 68K R2.10-64KB\n");
+    printf("BASIC               start MS-BASIC 68K R2.12-64KB\n");
     printf("EHBASIC             start EhBASIC\n");
     printf("TRANSFER [slot]     receive a payload into an A: slot (0-3)\n");
     printf("A: / B:             switch the current drive\n");
@@ -932,7 +943,7 @@ int main() {
     stdio_init_all();
     sleep_ms(2000);
 
-    printf("EMUZ80_RP2040 MEZ68008 - 0.07\n");
+    printf("EMUZ80_RP2040 MEZ68008 - 0.08\n");
     if (clock_ok) {
         printf("sysclk %0.3fMHz\n", target_khz / 1000.0f);
     } else {
@@ -1135,7 +1146,7 @@ int main() {
         memset(memory, 0, MEMORY_SIZE);
         if (launch_kind == 0) {
             load_to_memory(memory, MSBASIC68K, msbasic68k_size, 0x0000);
-            printf("MS-BASIC 68K R2.10-64KB loaded to memory (size=%d bytes, sum=%u)\n",
+            printf("MS-BASIC 68K R2.12-64KB loaded to memory (size=%d bytes, sum=%u)\n",
                    msbasic68k_size, (unsigned)MSBASIC68K_BSD_SUM);
         } else if (launch_kind == 1) {
             load_to_memory(memory, EhBASIC, ehbasic_size, 0x0000);
