@@ -186,10 +186,14 @@ void __time_critical_func(busemu)(void) {
     uart_rx_data = 0;      // 受信データ初期化
     uart_tx_ready = true;  // 送信準備完了
     uart_rx_ready = false; // 受信バッファは空
-//    exit_flag = false;     // 終了フラグ初期化
+    exit_flag = false;     // 終了フラグ初期化
+
+    while (!(read_gpio_all() & DS_MASK)) {  // DS low(active) → wait for high
+        tight_loop_contents();
+    }
 
     while (true) {
-        while (read_gpio_all() & DS_MASK) { }// DS high (inactive) → wait for falling edge
+        while (read_gpio_all() & DS_MASK) { tight_loop_contents(); } // DS high (inactive) → wait for falling edge
         uint32_t gpio = read_gpio_all();
        //  uint32_t rw = (gpio & RW_MASK);
         uint16_t adrs = gpio & 0xFFFFu;
@@ -200,14 +204,14 @@ void __time_critical_func(busemu)(void) {
                 data = mem[adrs];
                 drive_data_fast(data);
                 dtack_low();  // DTACK low to acknowledge immediately
-                while (!(read_gpio_all() & DS_MASK)) { } // DS  low (active) → wait for rising edge
+                while (!(read_gpio_all() & DS_MASK)) { tight_loop_contents(); } // DS  low (active) → wait for rising edge
                 release_data_bus_fast();
                 dtack_high();     // DTACK high to acknowledge immediately
             } else {
                 data = (gpio >> DATA_SHIFT) & 0xFFu;
                 mem[adrs] = data;
                 dtack_low();  // DTACK low to acknowledge immediately
-                while (!(read_gpio_all() & DS_MASK)) { } // DS  low (active) → wait for rising edge
+                while (!(read_gpio_all() & DS_MASK)) { tight_loop_contents(); } // DS  low (active) → wait for rising edge
                 dtack_high();     // DTACK high to acknowledge immediately
             }
         } else {                            // I/Oアクセス
@@ -231,7 +235,7 @@ void __time_critical_func(busemu)(void) {
                 }
                 drive_data_fast(data);
                 dtack_low();  // DTACK low to acknowledge immediately
-                while (!(read_gpio_all() & DS_MASK)) { } // DS  low (active) → wait for rising edge
+                while (!(read_gpio_all() & DS_MASK)) { tight_loop_contents(); } // DS  low (active) → wait for rising edge
                 release_data_bus_fast();
                 dtack_high();     // DTACK high to acknowledge immediately
             } else {                    // I/O Write
@@ -246,12 +250,15 @@ void __time_critical_func(busemu)(void) {
                     slotdev_write(adrs - SLOT_BASE, data);
                 }
                 dtack_low();  // DTACK low to acknowledge immediately
-                while (!(read_gpio_all() & DS_MASK)) { } // DS  low (active) → wait for rising edge
+                while (!(read_gpio_all() & DS_MASK)) { tight_loop_contents(); } // DS  low (active) → wait for rising edge
                 dtack_high();     // DTACK high to acknowledge immediately
             }
-        } 
+        }
+        if (exit_flag) {
+            break;  // exit on Ctrl-\ from UART
+        }
     }
-//    emu_flg = false;  // signal to main that we are exiting
+    emu_flg = false;  // signal to main that we are exiting
 }
 
 /* One-char pushback so the shell line reader's CRLF
