@@ -74,7 +74,7 @@
 // Change this one value to switch clock speed (under 300MHz recommended)
 // Common good values: 200000, 250000, 266667, 280000
 // #define TARGET_SYS_CLK_KHZ 300000
-#define TARGET_SYS_CLK_KHZ 280000
+#define TARGET_SYS_CLK_KHZ 288000
 
 // Pin assignments (EMUZ80_AE_RP2040 + MEZ68008 style)
 #define ADDR_BASE 0
@@ -1134,7 +1134,7 @@ int main() {
     //   float desired_freq = 10000000.0f;    // 10MHz
     //   float desired_freq = 8000000.0f;    // 8MHz
     //   float desired_freq = 6000000.0f;    // 8MHz
-       float desired_freq = 4000000.0f;    // 8MHz
+       float desired_freq = 10000000.0f;    // 10MHz
  
        pwm_set_frequency(slice_num, chan, desired_freq);
         sleep_ms(200);
