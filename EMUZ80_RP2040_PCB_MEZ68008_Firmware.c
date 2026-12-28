@@ -189,36 +189,22 @@ void __time_critical_func(busemu)(void) {
     exit_flag = false;     // 終了フラグ初期化
 
     while (!(read_gpio_all() & DS_MASK)) {  // DS low(active) → wait for high
-        tight_loop_contents();
+        tight_loop_contents(); 
     }
-
     while (true) {
-        while (read_gpio_all() & DS_MASK) { tight_loop_contents(); } // DS high (inactive) → wait for falling edge
+        while (read_gpio_all() & DS_MASK) { // DS high (inactive) → wait for falling edge
+            tight_loop_contents(); 
+        }
         uint32_t gpio = read_gpio_all();
-       //  uint32_t rw = (gpio & RW_MASK);
+        bool ds = (gpio & DS_MASK);   // ds = pin level (true when high/inactive)
+        bool rw = (gpio & RW_MASK);
         uint16_t adrs = gpio & 0xFFFFu;
         uint8_t data;
-
-        if (__builtin_expect((adrs & 0xFF00u) != 0xE000u, 1)) { // メモリアクセス
-            if (gpio & RW_MASK) {       // Read cycle: CPU is reading from us → drive data bus
+        if (rw) {       // Read cycle: CPU is reading from us → drive data bus
+            if (!((adrs & 0xFF00u) == 0xE000u)) {
                 data = mem[adrs];
-                drive_data_fast(data);
-                dtack_low();  // DTACK low to acknowledge immediately
-                while (!(read_gpio_all() & DS_MASK)) { tight_loop_contents(); } // DS  low (active) → wait for rising edge
-                release_data_bus_fast();
-                dtack_high();     // DTACK high to acknowledge immediately
+//                printf("A:%04X D:%02X\n", adrs, data);
             } else {
-                data = (gpio >> DATA_SHIFT) & 0xFFu;
-                mem[adrs] = data;
-                dtack_low();  // DTACK low to acknowledge immediately
-                while (!(read_gpio_all() & DS_MASK)) { tight_loop_contents(); } // DS  low (active) → wait for rising edge
-                dtack_high();     // DTACK high to acknowledge immediately
-            }
-        } else {                            // I/Oアクセス
-                // I/O page: only ACIAD and the slot device take writes.  0.03 let $E001-$E0FF writes land in a
-                // RAM shadow (mem[adrs]); nothing depended on it (reads of the page never returned RAM), so
-                // dropping them is EhBASIC-safe: an ACIA control write to $E001 was already a no-op in effect.
-            if (gpio & RW_MASK) {                   // I/O Read 
                 if (adrs == ACIAC) {    // Status: bit0 (RDRF) = 1 if input char available
                     data = uart_rx_ready ? 0x01 : 0x00;  // RDRF
                     if (uart_tx_ready) {
@@ -233,27 +219,42 @@ void __time_critical_func(busemu)(void) {
                 } else {
                     data = 0;
                 }
-                drive_data_fast(data);
-                dtack_low();  // DTACK low to acknowledge immediately
-                while (!(read_gpio_all() & DS_MASK)) { tight_loop_contents(); } // DS  low (active) → wait for rising edge
-                release_data_bus_fast();
-                dtack_high();     // DTACK high to acknowledge immediately
-            } else {                    // I/O Write
-                data = (gpio >> DATA_SHIFT) & 0xFFu;
+            }
+            drive_data_fast(data);
+//            printf("RW=%d ADRS=%04X DATA=%02X\n", rw, adrs, data);
+            
+            dtack_low();  // DTACK low to acknowledge immediately
+        } else {        // Write cycle
+            data = (gpio >> DATA_SHIFT) & 0xFFu;
+            if ((adrs & 0xFF00u) == 0xE000u) {
+                // I/O page: only ACIAD and the slot device take
+                // writes.  0.03 let $E001-$E0FF writes land in a
+                // RAM shadow (mem[adrs]); nothing depended on it
+                // (reads of the page never returned RAM), so
+                // dropping them is EhBASIC-safe: an ACIA control
+                // write to $E001 was already a no-op in effect.
                 if (adrs == ACIAD) {
                     if (uart_tx_ready) {       // 送信可能な場合のみ送信データを格納
                         uart_tx_data = data;
                         uart_tx_ready = false; // mark as busy
                     } else {               // 送信中の場合は無視する（バッファオーバーフロー防止）
-                    }  
+                    }
                 } else if (adrs >= SLOT_BASE && adrs <= SLOT_BASE + 11u) {
                     slotdev_write(adrs - SLOT_BASE, data);
                 }
-                dtack_low();  // DTACK low to acknowledge immediately
-                while (!(read_gpio_all() & DS_MASK)) { tight_loop_contents(); } // DS  low (active) → wait for rising edge
-                dtack_high();     // DTACK high to acknowledge immediately
+            } else {
+                mem[adrs] = data;
             }
+//            printf("RW=%d ADRS=%04X DATA=%02X\n", rw, adrs, data);
+            dtack_low();  // DTACK low to acknowledge immediately
         }
+        while (!(read_gpio_all() & DS_MASK)) {  // DS  low (active) → wait for rising edge
+            tight_loop_contents();
+        }
+        if (rw) {            // RWを再サンプリングせず、立下り時にキャプチャしたフラグを使用
+            release_data_bus_fast();
+        }
+        dtack_high();     // DTACK high to acknowledge immediately
         if (exit_flag) {
             break;  // exit on Ctrl-\ from UART
         }
