@@ -196,17 +196,19 @@ void __time_critical_func(busemu)(void) {
         uint8_t data;
 
         if (__builtin_expect((adrs & 0xFF00u) != 0xE000u, 1)) { // メモリアクセス
+            dtack_low();  // DTACK low to acknowledge immediately
             if (gpio & RW_MASK) {       // Read cycle: CPU is reading from us → drive data bus
+//                dtack_low();  // DTACK low to acknowledge immediately
                 data = mem[adrs];
                 drive_data_fast(data);
-                dtack_low();  // DTACK low to acknowledge immediately
                 while (!(read_gpio_all() & DS_MASK)) { } // DS  low (active) → wait for rising edge
                 release_data_bus_fast();
                 dtack_high();     // DTACK high to acknowledge immediately
             } else {
+//                dtack_low();  // DTACK low to acknowledge immediately
                 data = (gpio >> DATA_SHIFT) & 0xFFu;
                 mem[adrs] = data;
-                dtack_low();  // DTACK low to acknowledge immediately
+//                dtack_low();  // DTACK low to acknowledge immediately
                 while (!(read_gpio_all() & DS_MASK)) { } // DS  low (active) → wait for rising edge
                 dtack_high();     // DTACK high to acknowledge immediately
             }
@@ -1124,10 +1126,14 @@ int main() {
         uint slice_num = pwm_gpio_to_slice_num(CLK_PIN);
         uint chan = pwm_gpio_to_channel(CLK_PIN);
 
-    //   float desired_freq = 10000000.0f;    // 10MHz
+    //   float desired_freq = 16000000.0f;    // NG 16MHz
+    //   float desired_freq = 15000000.0f;    // NG 15MHz
+    //   float desired_freq = 14000000.0f;    // 14MHz
+    //   float desired_freq = 12000000.0f;    // 12MHz
+       float desired_freq = 10000000.0f;    // 10MHz
     //   float desired_freq = 8000000.0f;    // 8MHz
     //   float desired_freq = 6000000.0f;    // 8MHz
-       float desired_freq = 4000000.0f;    // 8MHz
+    //   float desired_freq = 4000000.0f;    // 8MHz
  
        pwm_set_frequency(slice_num, chan, desired_freq);
         sleep_ms(200);
