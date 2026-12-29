@@ -186,7 +186,6 @@ void __time_critical_func(busemu)(void) {
     uart_rx_data = 0;      // 受信データ初期化
     uart_tx_ready = true;  // 送信準備完了
     uart_rx_ready = false; // 受信バッファは空
-    exit_flag = false;     // 終了フラグ初期化
 
     while (!(read_gpio_all() & DS_MASK)) {  // DS low(active) → wait for high
         tight_loop_contents(); 
@@ -196,22 +195,32 @@ void __time_critical_func(busemu)(void) {
             tight_loop_contents(); 
         }
         uint32_t gpio = read_gpio_all();
-        bool ds = (gpio & DS_MASK);   // ds = pin level (true when high/inactive)
-        bool rw = (gpio & RW_MASK);
         uint16_t adrs = gpio & 0xFFFFu;
         uint8_t data;
-        if (rw) {       // Read cycle: CPU is reading from us → drive data bus
-            if (!((adrs & 0xFF00u) == 0xE000u)) {
+
+        if (__builtin_expect((adrs & 0xFF00u) != 0xE000u, 1)) { // メモリアクセス
+            dtack_low();                // DTACK low to acknowledge immediately
+            if (gpio & RW_MASK) {       // Read cycle: CPU is reading from us → drive data bus
                 data = mem[adrs];
-//                printf("A:%04X D:%02X\n", adrs, data);
+                drive_data_fast(data);
+                while (!(read_gpio_all() & DS_MASK)) { } // DS  low (active) → wait for rising edge
+                release_data_bus_fast();
+                dtack_high();     // DTACK high to acknowledge immediately
             } else {
+                data = (gpio >> DATA_SHIFT) & 0xFFu;
+                mem[adrs] = data;
+                while (!(read_gpio_all() & DS_MASK)) { } // DS  low (active) → wait for rising edge
+                dtack_high();           // DTACK high to acknowledge immediately
+            }
+        } else {                                            // I/Oアクセス
+            //  I/O writes: only ACIAD/slot device; $E001-$E0FF dropped (no RAM shadow, EhBASIC-safe).
+            if (gpio & RW_MASK) {                   // I/O Read 
                 if (adrs == ACIAC) {    // Status: bit0 (RDRF) = 1 if input char available
                     data = uart_rx_ready ? 0x01 : 0x00;  // RDRF
                     if (uart_tx_ready) {
                         data |= 0x02;   // TDRE set
                     }
-                } else if (adrs == ACIAD) {
-                    // Data: return char if available, else 0
+                } else if (adrs == ACIAD) { // Data: return char if available, else 0
                     data = uart_rx_ready ? uart_rx_data : 0;
                     uart_rx_ready = false;  // consume the char
                 } else if (adrs >= SLOT_BASE && adrs <= SLOT_BASE + 11u) {
@@ -1132,7 +1141,11 @@ int main() {
         uint slice_num = pwm_gpio_to_slice_num(CLK_PIN);
         uint chan = pwm_gpio_to_channel(CLK_PIN);
 
-    //   float desired_freq = 10000000.0f;    // 10MHz
+    //   float desired_freq = 16000000.0f;    // NG 16MHz
+    //   float desired_freq = 15000000.0f;    // NG 15MHz
+    //   float desired_freq = 14000000.0f;    // 14MHz
+    //   float desired_freq = 12000000.0f;    // 12MHz
+       float desired_freq = 10000000.0f;    // 10MHz
     //   float desired_freq = 8000000.0f;    // 8MHz
     //   float desired_freq = 6000000.0f;    // 8MHz
        float desired_freq = 10000000.0f;    // 10MHz
