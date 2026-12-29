@@ -15,13 +15,9 @@
 - USB CDC (stdio_usb) 経由でシリアルをブリッジ
 - 起動時は DOS 式プロンプト `A>` / `B>` のミニシェル（0.05 で追加、現行 0.09）。EhBASIC (Enhanced 68k BASIC v3.54) と MS-BASIC 68K 64K をコマンドで起動
 - MS-BASIC 68K は Microsoft の 6502 版 BASIC 公式ソース (MIT) の MC68000 移植（R2.12a ツリーの 64K config、像ピン 29340 バイト / BSD sum 29428。詳細は [MANUAL.md](MANUAL.md)、技術仕様は [SPEC.md](https://github.com/kyo-ta04/msbasic-68k/blob/main/SPEC.md)、言語の説明は [64K BASIC 説明書](https://github.com/kyo-ta04/msbasic-68k/blob/main/mez64k-release/msbasic68k-64k-manual-2026-12-12.md)）
-- 0.06 で収録像を R2.9-64KB REV.1 へ差し替え。USR ABI は破壊的変更（shim なし、FAC 新配置）、IF/WHILE 文字列条件は常に偽。64K 像は EMUC 側 RVM 配置重なりの影響なし。意味論・unit 形式は不変
-- 0.07 で収録像を R2.10-64KB REV.1（29372 バイト / BSD sum 4646）へ差し替え。R2.10「整理段」：エラー入口表化、行検索の可変ステップ疎索引化（線形走査退役）、文字列 GC のアドレス窓分割収集化（原典方式退役）、型旗の単一型コード化（INT の FP 影遅延化）。意味論・unit 形式・BCOMP は不変、ASCIIART UNIT 321/A63D 不変。USR 境界契約は保持（影実体化、USRTYP 鏡写し、FACTYP=1＋FACINT で INT 結果宣言）するが、FACTYP セルは USR ABI 専用となり、式評価後に PEEK で読んでも直近の FAC 型は反映されない。速度は boss-compile −2.6%、ASCIIART は同一測定法で interp +1.4% / RVM +1.0% の微減速（予測未達を受け入れ済み）
-- 0.09 で収録像を R2.12a-64KB REV.1（29340 バイト / BSD sum 29428）へ差し替え。R2.12a 潜在バグ修正（SUBBUF ガード、無効スロット LOAD/OPEN `?FC`、SAVE 切り捨て `?FC`）。通常プログラムの意味論は不変。
-- 0.08 で収録像を R2.12-64KB REV.1（29276 バイト / BSD sum 34624）へ差し替え。R2.11 取り込み（0.08 提案）は未実施のまま飛ばし、未使用の次 rev として 0.08 を使用。R2.12「整理段」：FOR/WHILE フレーム・一時記述子・TEMPF/RNDX の FAC 像整形、GOSUB marker 廃止、FAC 文字列像化に加え、**文字列 255 文字上限を撤廃（上限 65,535 文字、意味論変更）**。unit 形式 MBC1 → MBC2 化は 64K インタプリタ単体では影響なし（旧 unit 再生成が必要なのは RVM 側）。MKF$/CVF は packed 5B 維持、1 行 255 字仕様は維持、トークン $FE 拡張接頭予約宣言
 - スロット装置（$E010–$E01B）：A: は SRAM スロット 4 個 × 32KB（揮発）、B: は FLASH 焼き込みカタログ（読取専用）。BASIC の LOAD / SAVE / FILES / OPEN 系が使える
 - ミニシェル動詞：DIR / COPY / DEL / REN / TYPE / DUMP（PUNCH）/ HELP / BASIC / EHBASIC / TRANSFER。`.COM` は名前で起動可（`MSBASIC`、`B:MSBASIC` 等）。BASIC の `SYSTEM` 文でシェルへ戻る
-- システムクロック 過電圧オーバークロック対応（デフォルト 288MHz）
+- システムクロック 過電圧オーバークロック対応（デフォルト 280MHz）
 - PWM による CPU クロック出力（デフォルト 10MHz）
 
 ## 対象ハードウェア
